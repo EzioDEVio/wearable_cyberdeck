@@ -1,5 +1,7 @@
 # Wearable Cyberdeck (Pip-Boy Style)
 
+![Wearable Cyberdeck](wearable_cyberdeck_thumbnail.jpeg)
+
 A dual-computer, arm-mounted wearable cyberdeck inspired by the wrist computers of post-apocalyptic games. Designed for off-grid survival operations, it combines an **ESP32-P4** touchscreen running a custom survival HUD with a **Raspberry Pi Zero** and a 3.5" Waveshare display mounted in the lid—powered by a LiPo cell, 5V boost converter, and an integrated mini solar panel.
 
 Every enclosure part was 3D printed, finished in olive drab spray paint with hand-drawn markings, then wired, soldered, and tested for real-world wearable use.
