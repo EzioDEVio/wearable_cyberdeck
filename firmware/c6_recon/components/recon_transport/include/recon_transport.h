@@ -54,6 +54,12 @@ esp_err_t recon_transport_send(recon_msg_type_t type, uint8_t seq,
 typedef int (*recon_sdio_write_fn)(const uint8_t *buf, uint32_t len);
 void recon_transport_set_sdio_writer(recon_sdio_write_fn fn);
 
+/* Attach the SDIO backend. On the on-board build (RECON_WITH_ESP_HOSTED) this
+ * registers the esp-hosted custom-data channel (cmd/evt) and the writer; in the
+ * standalone build it installs the stub writer. Call from app_main after the
+ * esp-hosted coprocessor is up. Defined in recon_transport_sdio.c. */
+void recon_transport_sdio_attach(void);
+
 #ifdef __cplusplus
 }
 #endif
