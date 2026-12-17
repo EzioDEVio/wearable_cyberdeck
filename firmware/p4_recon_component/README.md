@@ -6,6 +6,10 @@ Two drop-in ESP-IDF components for the existing ESP32-P4 Navigator firmware:
   AP/station/BLE/drone lists, writes PMKID/EAPOL captures to the SD under `/captures`.
 - `recon_ui/` — the "Recon" LVGL page (mode bar + Wi-Fi/BLE tables + animated drone
   radar). Talks only to `recon_client`.
+- `recon_ota/` — **no-adapter C6 flashing**: pushes the C6 image over the ESP-Hosted
+  SDIO link (`recon_ota_probe()` to safely check, then `recon_ota_push_file()`).
+  See the main `firmware/README.md` "Path A". Build the P4 app WITH `esp_hosted`
+  and `-DRECON_OTA_STUB=0` to bind the real OTA API.
 
 Both are **receive/decode only** — the P4 just drives the C6 and renders results.
 

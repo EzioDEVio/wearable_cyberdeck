@@ -58,9 +58,16 @@ void recon_transport_on_engine_event(recon_msg_type_t type, const void *data, ui
     recon_transport_send(type, 0, data, len);
 }
 
+/* Called once, the first time a valid CRC-checked command arrives from the P4.
+ * The app implements it (weak default does nothing) to confirm the SDIO link is
+ * healthy and cancel the anti-brick OTA rollback. */
+__attribute__((weak)) void recon_on_link_confirmed(void) { }
+
 /* ---- inbound dispatch ---------------------------------------------------- */
 static void dispatch(recon_msg_type_t type, uint8_t seq, const uint8_t *pl, uint16_t len)
 {
+    static bool link_confirmed = false;
+    if (!link_confirmed) { link_confirmed = true; recon_on_link_confirmed(); }
     esp_err_t rc = ESP_OK;
     /* ACK first so the host can sequence */
     recon_ack_t ack = { .seq = seq };

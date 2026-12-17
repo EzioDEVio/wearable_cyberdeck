@@ -70,13 +70,49 @@ Copy `p4_recon_component/recon_client` and `recon_ui` into the P4 Navigator app'
 `components/`, add `../../firmware/recon_protocol` to its `EXTRA_COMPONENT_DIRS`,
 then see `p4_recon_component/README.md` for the ~6 lines that add the Recon tab.
 
-## ⚠️ Backup FIRST — full rollback plan
+## Flashing the C6 — two paths
 
-**Do this before flashing anything.** Flashing replaces the C6's stock
-ESP-Hosted firmware; keep a real image of what's on the chips so you can always
-go back.
+### Path A (recommended, **no adapter**): ESP-Hosted slave OTA over SDIO
+The stock C6 runs open ESP-Hosted, which supports **host-driven slave OTA** — the
+P4 pushes our firmware to the C6 over the link they already share (Espressif's
+`ota/coprocessor_ota/mcu_host` example: `esp_hosted_slave_ota_begin/write/end/
+activate`). No USB-UART adapter, no boot pins.
 
-### Wiring to flash/read the C6
+**How the pieces fit:**
+1. The **first OTA image must be the integrated build** (`RECON_WITH_ESP_HOSTED=1`,
+   ESP-Hosted slave + recon). If you OTA'd the standalone/UART build you'd lose the
+   link and couldn't flash again.
+2. The P4 runs `recon_ota_probe()` first — a **safe check that writes nothing to
+   the running stock firmware** (at most it erases the spare slot). If it returns
+   `NO_PARTITION`, the stock build is single-slot and you need Path B.
+3. The P4 streams the image with `recon_ota_push_file("/sdcard/c6_recon.bin", cb)`
+   (see `p4_recon_component/recon_ota`). The C6 writes it to its **spare** OTA slot
+   and reboots into it.
+4. **Anti-brick auto-rollback:** the new C6 image is booted as *pending-verify* and
+   marks itself valid **only after the P4 link is confirmed** (first recon command
+   received). If the link never comes up within ~40 s it reboots and the bootloader
+   **reverts to the stock slot automatically** (enabled by
+   `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`). So a bad image self-heals back to stock.
+
+**Backup/rollback on Path A:**
+- Your **stock firmware is never erased** — OTA writes the spare slot, stock stays
+  in its own slot. Rollback = boot the stock slot (auto-rollback, or
+  `esp_ota_set_boot_partition` back to it, or OTA the stock image in again).
+- The board docs ship the exact stock image (`8-Burn operation/Burn files/
+  JC-C6-slave_v2.3.2.bin`) as a second copy to OTA back if ever needed.
+- **Gap:** without the adapter you cannot take a full byte-for-byte flash *dump*
+  (NVS / radio calibration). App OTA never touches those partitions, so this is
+  low-stakes — but it's the one thing Path A can't give you.
+- Flashing the **P4** itself (to add the OTA pusher + Recon page) is over its own
+  USB (COM3) — also no adapter.
+
+### Path B (fallback, needs a **$3 adapter**): direct UART
+Only needed if the probe shows the stock slave has no spare OTA slot. Use a **3.3 V
+USB-UART adapter** — a **CH340 or CP2102** module (~$3; the board docs ship the
+CH340 driver, so CH340 is the expected one). This path also lets you take a real
+full-flash backup.
+
+#### Wiring to flash/read the C6 (Path B)
 The C6's programming pins are on the JP1 header:
 `pin20 C6_U0RXD, pin22 C6_U0TXD, pin24 C6_IO9 (boot), pin26 C6_CHIP_PU (reset)` +
 `3V3` + `GND`. Connect a 3.3 V USB-UART adapter:

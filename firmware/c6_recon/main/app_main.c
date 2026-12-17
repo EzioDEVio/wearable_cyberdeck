@@ -21,6 +21,10 @@
 #include "esp_event.h"
 #include "esp_netif.h"
 #include "esp_log.h"
+#include "esp_ota_ops.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 #ifndef RECON_WITH_ESP_HOSTED
 #define RECON_WITH_ESP_HOSTED 0
@@ -40,6 +44,48 @@
 #endif
 
 static const char *TAG = "recon.app";
+
+/* ---- anti-brick OTA rollback ------------------------------------------------
+ * When this image is first booted via ESP-Hosted slave OTA it is in state
+ * PENDING_VERIFY. We only mark it valid once the P4 has actually talked to us
+ * over the link (recon_on_link_confirmed, below). If that never happens within
+ * ROLLBACK_TIMEOUT_S, we reboot; because the image was never marked valid, the
+ * bootloader rolls back to the previous (stock ESP-Hosted) slot automatically.
+ * So a flashed-but-unreachable image self-heals back to stock with no adapter. */
+#define ROLLBACK_TIMEOUT_S  40
+static volatile bool s_link_ok = false;
+
+/* implements the weak hook in recon_transport.c */
+void recon_on_link_confirmed(void)
+{
+    if (s_link_ok) return;
+    s_link_ok = true;
+    esp_ota_img_states_t st;
+    const esp_partition_t *run = esp_ota_get_running_partition();
+    if (run && esp_ota_get_state_partition(run, &st) == ESP_OK &&
+        st == ESP_OTA_IMG_PENDING_VERIFY) {
+        esp_ota_mark_app_valid_cancel_rollback();
+        ESP_LOGW(TAG, "P4 link confirmed -> OTA image marked VALID (rollback cancelled)");
+    }
+}
+
+static void rollback_watchdog(void *arg)
+{
+    const esp_partition_t *run = esp_ota_get_running_partition();
+    esp_ota_img_states_t st;
+    if (!run || esp_ota_get_state_partition(run, &st) != ESP_OK ||
+        st != ESP_OTA_IMG_PENDING_VERIFY) {
+        vTaskDelete(NULL);   /* not a fresh OTA image; nothing to guard */
+        return;
+    }
+    ESP_LOGW(TAG, "fresh OTA image: waiting %ds for P4 link or we roll back", ROLLBACK_TIMEOUT_S);
+    for (int i = 0; i < ROLLBACK_TIMEOUT_S * 10; i++) {
+        if (s_link_ok) { vTaskDelete(NULL); return; }
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+    ESP_LOGE(TAG, "no P4 link after OTA -> rebooting to roll back to stock");
+    esp_restart();   /* image never validated -> bootloader reverts to prev slot */
+}
 
 /* forwarded to the P4's Meshtastic/LoRa link in the on-board build (optional). */
 static void lora_alert(const char *text)
@@ -88,6 +134,9 @@ void app_main(void)
     void recon_transport_sdio_attach(void);
     recon_transport_sdio_attach();
 #endif
+
+    /* anti-brick: if we were just OTA'd in, roll back unless the P4 reaches us */
+    xTaskCreate(rollback_watchdog, "recon_rollback", 3072, NULL, 5, NULL);
 
     ESP_LOGI(TAG, "C6 recon firmware ready (%s, passive/receive-only)",
              RECON_WITH_ESP_HOSTED ? "SDIO/on-board" : "UART/standalone");
