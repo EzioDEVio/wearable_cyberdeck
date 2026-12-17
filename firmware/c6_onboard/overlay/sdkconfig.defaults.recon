@@ -1,0 +1,12 @@
+# Appended to the generated 2.11.7 slave project's sdkconfig.defaults for the
+# on-board recon build. Keeps the base's WiFi/BT-controller/SDIO/4MB/dual-OTA
+# settings; only changes what recon needs.
+
+# Use our app_main (recon_app/recon_coproc_main.c) instead of the slave's built-in
+# one, so we can start the recon engine after esp_hosted_coprocessor_init().
+CONFIG_ESP_HOSTED_COPROCESSOR_APP_MAIN=n
+
+# Custom-data channel (the recon command/event transport) — on by default, but
+# pin it and give a little headroom on handler slots.
+CONFIG_ESP_HOSTED_ENABLE_PEER_DATA_TRANSFER=y
+CONFIG_ESP_HOSTED_MAX_CUSTOM_MSG_HANDLERS=8

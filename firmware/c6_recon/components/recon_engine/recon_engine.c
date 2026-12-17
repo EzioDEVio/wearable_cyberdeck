@@ -71,12 +71,21 @@ void recon_engine_get_caps(recon_caps_t *out)
     if (!out) return;
     memset(out, 0, sizeof(*out));
     out->proto_ver = RECON_PROTO_VER;
-    out->features  = RECON_CAP_WIFI_SNIFF | RECON_CAP_EAPOL |
-                     RECON_CAP_BLE_SCAN | RECON_CAP_DRONE_ID;
+    out->features  = RECON_CAP_WIFI_SNIFF | RECON_CAP_EAPOL | RECON_CAP_DRONE_ID;
+#if !defined(RECON_NO_BLE)
+    /* On the on-board C6 build BLE belongs to the hosted keyboard controller, so
+     * BLE scanning (and BLE Remote-ID) run on the P4 host, not here. Only the
+     * standalone bench build advertises BLE_SCAN. */
+    out->features |= RECON_CAP_BLE_SCAN;
+#endif
     out->fw_major = RECON_FW_MAJOR;
     out->fw_minor = RECON_FW_MINOR;
     out->fw_patch = RECON_FW_PATCH;
-    strncpy(out->base, "esp-hosted 2.3.x", sizeof(out->base) - 1);
+#if defined(RECON_NO_BLE)
+    strncpy(out->base, "esp-hosted 2.11.7", sizeof(out->base) - 1);
+#else
+    strncpy(out->base, "standalone bench", sizeof(out->base) - 1);
+#endif
 }
 
 static void emit_mode_evt(void)
@@ -94,10 +103,14 @@ static void exit_current_locked(void)
 {
     switch (s.mode) {
         case RECON_MODE_WIFI_SNIFF: recon_wifi_exit(); break;
+#if !defined(RECON_NO_BLE)
         case RECON_MODE_BLE_SCAN:   recon_ble_exit();  break;
+#endif
         case RECON_MODE_DRONE_ID:
             recon_wifi_drone_exit();
+#if !defined(RECON_NO_BLE)
             recon_ble_exit();
+#endif
             recon_drone_reset();
             break;
         default: break;
@@ -122,13 +135,22 @@ esp_err_t recon_engine_set_mode(recon_mode_t mode)
             err = recon_wifi_enter();
             break;
         case RECON_MODE_BLE_SCAN:
+#if !defined(RECON_NO_BLE)
             err = recon_ble_enter();
+#else
+            /* BLE scanning lives on the P4 host in the on-board build */
+            err = ESP_ERR_NOT_SUPPORTED;
+#endif
             break;
         case RECON_MODE_DRONE_ID:
-            /* drone radar listens on BOTH transports at once */
+            /* drone radar: WiFi Remote-ID here on the C6; BLE Remote-ID is
+             * decoded on the P4 host (on-board build). The bench build also
+             * listens on BLE locally. */
             recon_drone_reset();
             err = recon_wifi_drone_enter();
+#if !defined(RECON_NO_BLE)
             if (err == ESP_OK) err = recon_ble_enter();
+#endif
             break;
     }
     if (err == ESP_OK) s.mode = mode;
@@ -157,14 +179,26 @@ esp_err_t recon_engine_sniff(bool start, uint8_t filter)
 { REQUIRE_MODE(RECON_MODE_WIFI_SNIFF); return recon_wifi_sniff(start, filter); }
 
 esp_err_t recon_engine_ble_scan(bool start)
-{ REQUIRE_MODE(RECON_MODE_BLE_SCAN); return recon_ble_scan(start, false); }
+{
+    REQUIRE_MODE(RECON_MODE_BLE_SCAN);
+#if !defined(RECON_NO_BLE)
+    return recon_ble_scan(start, false);
+#else
+    (void)start; return ESP_ERR_NOT_SUPPORTED;   /* BLE scan runs on the P4 host */
+#endif
+}
 
 esp_err_t recon_engine_drone(bool start)
 {
     REQUIRE_MODE(RECON_MODE_DRONE_ID);
-    /* BLE adv scanning feeds the drone decoder in drone mode; the WiFi side is
-     * already hopping+decoding from recon_wifi_drone_enter(). */
+    /* The WiFi Remote-ID side is already hopping+decoding from
+     * recon_wifi_drone_enter(). In the bench build BLE adv scanning also feeds
+     * the decoder; in the on-board build BLE Remote-ID is handled on the P4. */
+#if !defined(RECON_NO_BLE)
     return recon_ble_scan(start, true);
+#else
+    (void)start; return ESP_OK;
+#endif
 }
 
 esp_err_t recon_engine_list_clear(recon_list_kind_t k)
@@ -184,11 +218,16 @@ esp_err_t recon_engine_stop(void)
     switch (s.mode) {
         case RECON_MODE_WIFI_SNIFF:
             return recon_wifi_sniff(false, 0);
+#if !defined(RECON_NO_BLE)
         case RECON_MODE_BLE_SCAN:
             return recon_ble_scan(false, false);
         case RECON_MODE_DRONE_ID:
             recon_ble_scan(false, true);
             return ESP_OK;
+#else
+        case RECON_MODE_DRONE_ID:
+            return ESP_OK;   /* WiFi side stopped via mode change; BLE is on P4 */
+#endif
         default:
             return ESP_OK;
     }
