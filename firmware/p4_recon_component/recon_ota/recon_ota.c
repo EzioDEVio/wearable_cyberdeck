@@ -1,5 +1,22 @@
 /*
- * recon_ota.c  —  P4 host side of the no-adapter C6 flash (ESP-Hosted slave OTA).
+ * recon_ota.c  —  P4 host: flash the C6 with no adapter, over the ESP-Hosted
+ * SDIO link, using esp_hosted 2.11.x's coprocessor-OTA API.
+ *
+ * API (host/api/include/esp_hosted_ota.h, via esp_hosted.h), chunk-based:
+ *   esp_hosted_slave_ota_begin()
+ *   esp_hosted_slave_ota_write(uint8_t *data, uint32_t len)
+ *   esp_hosted_slave_ota_end()
+ *   esp_hosted_slave_ota_activate()   // reboots the C6 into the new slot
+ *
+ * FIRST-FLASH caveat (verified against 2.11.7): _activate() is only honoured
+ * when the CURRENTLY RUNNING slave is >= 2.6. The board ships the 2.3.x factory
+ * slave, so the first OTA (2.3 -> our 2.11.7 recon image) must NOT call
+ * _activate(): it does begin/write/end to stage the image in the spare slot,
+ * then RESTARTS THE HOST — the C6 resets with the host and boots the freshly
+ * staged slot (same thing the esp_hosted example does when activate is
+ * unsupported). Our C6 image is pending-verify with a rollback watchdog, so a
+ * bad first boot self-heals back to the stock slave. Once the C6 runs our 2.11.7
+ * image, later OTAs use _activate() normally.
  */
 #include "recon_ota.h"
 #include <string.h>
@@ -7,28 +24,36 @@
 #include "esp_log.h"
 
 #define TAG "recon.ota"
-#define OTA_CHUNK  1024
+#define OTA_CHUNK  1400   /* keep chunks <= the SDIO transport payload (~1.4 KB) */
 
-/* --- bind to the esp_hosted host OTA API --------------------------------- *
- * Names follow the ESP-Hosted "coprocessor_ota/mcu_host" example. Build the P4
- * app WITH esp_hosted and -DRECON_OTA_STUB=0 to use the real API. The stub lets
- * this component compile before that integration is done. */
+/* Build the P4 app WITH esp_hosted (it is already a dependency of p4_navigator),
+ * so use the real API. Define RECON_OTA_STUB=1 only to compile this component in
+ * isolation without esp_hosted. */
 #ifndef RECON_OTA_STUB
-#define RECON_OTA_STUB 1
+#define RECON_OTA_STUB 0
 #endif
 
-#if RECON_OTA_STUB
-static int esp_hosted_slave_ota_begin(void)                         { ESP_LOGW(TAG,"stub ota_begin");  return -1; }
-static int esp_hosted_slave_ota_write(const uint8_t *d, size_t n)    { (void)d;(void)n; return -1; }
-static int esp_hosted_slave_ota_end(void)                           { return -1; }
-static int esp_hosted_slave_ota_activate(void)                      { return -1; }
-#else
-/* provided by the esp_hosted component (confirm signatures for your version) */
-extern int esp_hosted_slave_ota_begin(void);
-extern int esp_hosted_slave_ota_write(const uint8_t *data, size_t len);
-extern int esp_hosted_slave_ota_end(void);
-extern int esp_hosted_slave_ota_activate(void);
+#if !RECON_OTA_STUB
+#include "esp_hosted.h"      /* esp_hosted_slave_ota_*, esp_hosted_get_coprocessor_fwversion */
+#include "esp_system.h"      /* esp_restart */
 #endif
+
+/* True if the running slave supports the activate RPC (>= 2.6). */
+static bool slave_supports_activate(void)
+{
+#if RECON_OTA_STUB
+    return false;
+#else
+    esp_hosted_coprocessor_fwver_t ver;
+    memset(&ver, 0, sizeof(ver));
+    if (esp_hosted_get_coprocessor_fwversion(&ver) != 0) {
+        ESP_LOGW(TAG, "could not read C6 slave version; assuming no activate");
+        return false;
+    }
+    ESP_LOGI(TAG, "C6 slave fw %d.%d.%d", ver.major1, ver.minor1, ver.patch1);
+    return (ver.major1 > 2) || (ver.major1 == 2 && ver.minor1 >= 6);
+#endif
+}
 
 const char *recon_ota_strerror(recon_ota_result_t r)
 {
@@ -49,11 +74,17 @@ recon_ota_result_t recon_ota_probe(void)
     ESP_LOGW(TAG, "probe: OTA API not wired (RECON_OTA_STUB=1)");
     return RECON_OTA_NOT_WIRED;
 #else
+    /* read the slave version first — also confirms the SDIO RPC link is alive */
+    esp_hosted_coprocessor_fwver_t ver; memset(&ver, 0, sizeof(ver));
+    if (esp_hosted_get_coprocessor_fwversion(&ver) != 0) {
+        ESP_LOGW(TAG, "probe: cannot reach C6 over SDIO");
+        return RECON_OTA_NO_LINK;
+    }
+    ESP_LOGI(TAG, "probe: C6 slave fw %d.%d.%d", ver.major1, ver.minor1, ver.patch1);
     /* begin targets the SPARE slot only; if the stock build has no OTA slot this
      * fails immediately and nothing on the running stock firmware is touched. */
-    int rc = esp_hosted_slave_ota_begin();
-    if (rc != 0) {
-        ESP_LOGW(TAG, "probe: ota_begin rc=%d -> no spare OTA slot (need adapter)", rc);
+    if (esp_hosted_slave_ota_begin() != ESP_OK) {
+        ESP_LOGW(TAG, "probe: ota_begin failed -> no spare OTA slot (need adapter)");
         return RECON_OTA_NO_PARTITION;
     }
     esp_hosted_slave_ota_end();   /* abort without writing a real image */
@@ -70,7 +101,7 @@ static recon_ota_result_t push_stream(FILE *fp, const uint8_t *mem, size_t mem_l
     return RECON_OTA_NOT_WIRED;
 #else
     if (cb) cb(0, "begin");
-    if (esp_hosted_slave_ota_begin() != 0) return RECON_OTA_NO_PARTITION;
+    if (esp_hosted_slave_ota_begin() != ESP_OK) return RECON_OTA_NO_PARTITION;
 
     uint8_t buf[OTA_CHUNK];
     size_t total = mem_len, done = 0;
@@ -82,7 +113,8 @@ static recon_ota_result_t push_stream(FILE *fp, const uint8_t *mem, size_t mem_l
         if (fp) n = fread(buf, 1, sizeof(buf), fp);
         else   { n = (total - done) < sizeof(buf) ? (total - done) : sizeof(buf); memcpy(buf, mem + done, n); }
         if (n == 0) break;
-        if (esp_hosted_slave_ota_write(fp ? buf : (mem + done), n) != 0) {
+        uint8_t *chunk = fp ? buf : (uint8_t *)(mem + done);
+        if (esp_hosted_slave_ota_write(chunk, (uint32_t)n) != ESP_OK) {
             esp_hosted_slave_ota_end();
             return RECON_OTA_WRITE_FAIL;
         }
@@ -90,14 +122,26 @@ static recon_ota_result_t push_stream(FILE *fp, const uint8_t *mem, size_t mem_l
         if (cb) cb((int)(done * 90 / total), "write");
     }
     if (cb) cb(95, "end");
-    if (esp_hosted_slave_ota_end() != 0) return RECON_OTA_WRITE_FAIL;
+    if (esp_hosted_slave_ota_end() != ESP_OK) return RECON_OTA_WRITE_FAIL;
 
-    if (cb) cb(98, "activate");
-    if (esp_hosted_slave_ota_activate() != 0) return RECON_OTA_WRITE_FAIL;
-    if (cb) cb(100, "reboot");
-    ESP_LOGW(TAG, "C6 OTA activated; it will reboot into the new image. "
-                  "Re-open the recon link to confirm (that cancels its rollback).");
-    return RECON_OTA_OK;
+    if (slave_supports_activate()) {
+        if (cb) cb(98, "activate");
+        if (esp_hosted_slave_ota_activate() != ESP_OK) return RECON_OTA_WRITE_FAIL;
+        if (cb) cb(100, "reboot");
+        ESP_LOGW(TAG, "C6 OTA activated; it reboots into the new image. Re-open the "
+                      "recon link to confirm (that cancels its rollback).");
+        return RECON_OTA_OK;
+    }
+
+    /* factory 2.3.x slave: no activate RPC. The image is staged in the spare
+     * slot; restart the host so the C6 resets with us and boots it. */
+    if (cb) cb(100, "host-restart");
+    ESP_LOGW(TAG, "C6 slave < 2.6: image staged, restarting the P4 so the C6 boots "
+                  "the new slot. If the recon link doesn't come up after reboot, the "
+                  "C6 rolled back to stock (safe) and a USB-UART adapter is the fallback.");
+    vTaskDelay(pdMS_TO_TICKS(400));   /* let logs flush */
+    esp_restart();
+    return RECON_OTA_OK;   /* not reached */
 #endif
 }
 
