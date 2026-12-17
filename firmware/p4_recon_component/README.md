@@ -10,8 +10,25 @@ Two drop-in ESP-IDF components for the existing ESP32-P4 Navigator firmware:
   SDIO link (`recon_ota_probe()` to safely check, then `recon_ota_push_file()`).
   See the main `firmware/README.md` "Path A". Build the P4 app WITH `esp_hosted`
   and `-DRECON_OTA_STUB=0` to bind the real OTA API.
+- `recon_ble_p4/` — **BLE recon on the P4**. The on-board C6 recon image is Wi-Fi-only
+  (it hands its BT controller to the P4 for the keyboard), so BLE scanning and BLE
+  Remote-ID run here on the P4's own NimBLE host, alongside the keyboard. **Passive
+  discovery only** — no SCAN_REQ is transmitted. Decoded devices/drones are injected
+  into `recon_client`, so the UI renders them like C6 events. Shares the ODID decoder
+  `firmware/recon_protocol/odid_decode.h` with the C6 Wi-Fi Remote-ID path.
 
-Both are **receive/decode only** — the P4 just drives the C6 and renders results.
+All are **receive/decode only** — the P4 drives the C6, listens on its own NimBLE
+host, and renders results; nothing transmits in a way that disrupts other devices.
+
+### Who does what per mode
+| Recon mode | C6 (Wi-Fi radio) | P4 (NimBLE host) |
+|------------|------------------|------------------|
+| Wi-Fi Sniff | promiscuous sniff + channel hop | — |
+| BLE Scan | stays NORMAL (Wi-Fi unaffected) | passive scan → device list |
+| Drone Radar | Wi-Fi Remote-ID (beacon/NAN) | BLE Remote-ID (0xFFFA) |
+
+The keyboard keeps working in every mode; BLE Scan / Drone Radar add a passive
+scanner to the same NimBLE host.
 
 ## 1. Add the components
 Copy both folders into the Navigator app's `components/`, and make the shared

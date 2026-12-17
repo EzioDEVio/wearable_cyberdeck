@@ -20,6 +20,7 @@
 #include "recon_ui.h"
 #include "recon_client.h"
 #include "recon_host_link.h"
+#include "recon_ble_p4.h"    /* P4-side BLE recon (shares the NimBLE host) */
 #include "app_config.h"      /* SD_ROOT ("/sdcard") */
 
 static lv_obj_t *s_layer;    /* built once, then shown/hidden */
@@ -39,6 +40,7 @@ void page_recon_link_init(void)
     };
     if (recon_client_init(&cc) != ESP_OK) return;
     recon_host_link_attach();                       /* register C6 -> host callback */
+    recon_ble_p4_init();                            /* register P4 NimBLE scanner */
     s_link_ready = true;
 }
 

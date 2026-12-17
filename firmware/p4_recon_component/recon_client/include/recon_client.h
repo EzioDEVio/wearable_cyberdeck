@@ -51,6 +51,19 @@ esp_err_t recon_client_init(const recon_client_config_t *cfg);
 /* feed inbound bytes from the C6 link (SDIO RX / UART RX). */
 void recon_client_feed(const uint8_t *bytes, uint32_t len);
 
+/* Inject a locally-produced event (same lists/UI as C6 events). Used by the
+ * P4-side BLE recon, which scans on the P4's own NimBLE host because the C6
+ * image is Wi-Fi-only. Thread-safe; notifies the UI like a C6 event. */
+void recon_client_inject_ble(const recon_bledev_evt_t *e);
+void recon_client_inject_drone(const recon_drone_evt_t *e);
+
+/* Local-BLE driver (the P4 NimBLE scanner). recon_ble_p4_init() registers its
+ * start/stop here; the UI calls recon_client_local_ble() when entering/leaving
+ * a BLE-using mode. No-op if no driver is registered. */
+typedef void (*recon_local_fn)(void);
+void recon_client_set_local_ble(recon_local_fn start, recon_local_fn stop);
+void recon_client_local_ble(bool on);
+
 /* ---- commands to the C6 (thin wrappers; each returns after sending) ------ */
 esp_err_t recon_client_get_caps(void);
 esp_err_t recon_client_set_mode(recon_mode_t mode);

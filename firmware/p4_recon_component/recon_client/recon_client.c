@@ -29,6 +29,8 @@ static struct {
     /* frame parser */
     uint8_t acc[RECON_HDR_LEN + RECON_MAX_PAYLOAD + 1];
     uint32_t acc_len;
+    /* local BLE driver (P4 NimBLE scanner) */
+    recon_local_fn ble_start, ble_stop;
 } c;
 
 static int64_t now_ms(void){ return esp_timer_get_time() / 1000; }
@@ -179,6 +181,34 @@ void recon_client_feed(const uint8_t *bytes, uint32_t len)
             }
         }
     }
+}
+
+/* ---- local event injection (P4-side BLE recon) -------------------------- */
+void recon_client_inject_ble(const recon_bledev_evt_t *e)
+{
+    if (!e || !c.lock) return;
+    xSemaphoreTake(c.lock, portMAX_DELAY);
+    upsert_ble(e);
+    xSemaphoreGive(c.lock);
+    notify();
+}
+void recon_client_inject_drone(const recon_drone_evt_t *e)
+{
+    if (!e || !c.lock) return;
+    xSemaphoreTake(c.lock, portMAX_DELAY);
+    upsert_drone(e);
+    xSemaphoreGive(c.lock);
+    notify();
+}
+
+void recon_client_set_local_ble(recon_local_fn start, recon_local_fn stop)
+{
+    c.ble_start = start; c.ble_stop = stop;
+}
+void recon_client_local_ble(bool on)
+{
+    if (on) { if (c.ble_start) c.ble_start(); }
+    else    { if (c.ble_stop)  c.ble_stop();  }
 }
 
 /* ---- snapshot accessors ------------------------------------------------- */

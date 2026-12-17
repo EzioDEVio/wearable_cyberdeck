@@ -65,6 +65,10 @@ static void show_view(recon_mode_t m)
 
     if (m == RECON_MODE_NORMAL) {
         lv_obj_add_flag(u.banner, LV_OBJ_FLAG_HIDDEN);
+    } else if (m == RECON_MODE_BLE_SCAN) {
+        /* BLE runs on the P4's NimBLE host; the C6 radio stays in NORMAL. */
+        lv_label_set_text(u.banner, "BLE SCANNING ON P4  \xE2\x80\xA2  Wi-Fi unaffected  \xE2\x80\xA2  keyboard still active");
+        lv_obj_clear_flag(u.banner, LV_OBJ_FLAG_HIDDEN);
     } else {
         lv_label_set_text(u.banner, "RADIO IN RECON MODE  \xE2\x80\xA2  normal Wi-Fi suspended  \xE2\x80\xA2  GPS & LoRa live");
         lv_obj_clear_flag(u.banner, LV_OBJ_FLAG_HIDDEN);
@@ -76,12 +80,30 @@ static void show_view(recon_mode_t m)
 static void mode_btn_cb(lv_event_t *e)
 {
     recon_mode_t m = (recon_mode_t)(intptr_t)lv_event_get_user_data(e);
-    recon_client_set_mode(m);
-    /* start the matching activity */
-    if (m == RECON_MODE_WIFI_SNIFF) { recon_client_channel_hop(true, 300); recon_client_sniff(true, RECON_SNIFF_ALL); }
-    else if (m == RECON_MODE_BLE_SCAN) recon_client_ble_scan(true);
-    else if (m == RECON_MODE_DRONE_ID) recon_client_drone(true);
-    else recon_client_stop();
+    /* clear any prior local-BLE scan; re-armed below for the modes that use it */
+    recon_client_local_ble(false);
+    switch (m) {
+    case RECON_MODE_WIFI_SNIFF:
+        recon_client_set_mode(m);
+        recon_client_channel_hop(true, 300);
+        recon_client_sniff(true, RECON_SNIFF_ALL);
+        break;
+    case RECON_MODE_BLE_SCAN:
+        /* BLE lives on the P4; keep the C6 radio in NORMAL (Wi-Fi unaffected). */
+        recon_client_set_mode(RECON_MODE_NORMAL);
+        recon_client_local_ble(true);
+        break;
+    case RECON_MODE_DRONE_ID:
+        /* C6 decodes Wi-Fi Remote ID; the P4 decodes BLE Remote ID. */
+        recon_client_set_mode(m);
+        recon_client_drone(true);
+        recon_client_local_ble(true);
+        break;
+    default: /* NORMAL */
+        recon_client_set_mode(RECON_MODE_NORMAL);
+        recon_client_stop();
+        break;
+    }
     show_view(m);
 }
 
