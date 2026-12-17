@@ -61,4 +61,25 @@ if($cur -notmatch "COPROCESSOR_APP_MAIN=n") {
   Write-Host "Appended sdkconfig.defaults.recon."
 } else { Write-Host "sdkconfig.defaults already has the recon overlay." }
 
+# --- force the whole esp-hosted slave archive into the image ---
+# With CONFIG_ESP_HOSTED_COPROCESSOR_APP_MAIN=n, nothing references the `main`
+# component (our app_main lives in recon_app), so static link ordering makes ld
+# drop main's objects — taking the slave (sdio_slave_api, slave_control, the
+# custom-data API esp_hosted_send_custom_data/_register_custom_callback, and
+# esp_hosted_coprocessor_init) with them. WHOLE_ARCHIVE keeps all of main linked.
+# This is the same mechanism the esp_hosted component uses for its own sources.
+$mainCmk = Join-Path $Proj "main\CMakeLists.txt"
+$mc = Get-Content -Raw -LiteralPath $mainCmk
+if($mc -notmatch "WHOLE_ARCHIVE") {
+  $tail = @"
+
+# ===== recon overlay: keep the whole esp-hosted slave in the image =====
+# (main provides no app_main here, so force-link all of it; otherwise ld drops
+#  the slave objects and recon's esp_hosted_* references go undefined.)
+idf_component_set_property(main WHOLE_ARCHIVE TRUE)
+"@
+  Add-Content -LiteralPath $mainCmk -Value $tail
+  Write-Host "Patched main\CMakeLists.txt (WHOLE_ARCHIVE)."
+} else { Write-Host "main\CMakeLists.txt already has WHOLE_ARCHIVE." }
+
 Write-Host "Overlay applied. Next: delete sdkconfig (to pick up new defaults), idf.py set-target esp32c6, idf.py build."
