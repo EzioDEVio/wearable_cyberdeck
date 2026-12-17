@@ -1,0 +1,484 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cyberdeck wiring guide</title>
+<meta name="claude:search" content="Illustrated wiring guide for a wearable cyberdeck. Colour diagrams and animated GIFs show how to wire a Raspberry Pi Zero 2 W to a 3.5 inch SPI touch LCD, GPS and LoRa modules to an ESP32-P4 board, and LiPo battery, switch, charger and boost power for both. Black and hazard-yellow workshop manual style.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Black+Ops+One&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a workshop build manual, clear and practical
+   IDEA: the hazard-taped service manual that ships inside the deck
+   PICTURE: the colour wiring sheets and GIFs, large
+   COLOUR and TYPE: black bands, hazard yellow #f5c400, paper #f4f1e8; Black Ops One stencil titles, Inter body
+   LAYOUT: hero band, sticky section links, one column of sheets and tables */
+:root{color-scheme:light dark;--bg:light-dark(#f4f1e8,#121412);--ink:light-dark(#191919,#ecebe4);--mut:light-dark(#555,#a9a9a0);--card:light-dark(#fff,#1c1f1c);--line:light-dark(#d9d4c4,#333);--hz:#f5c400}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+.hero{background:#111;color:#eee;padding:clamp(28px,5vw,64px) max(5vw,16px) 36px;position:relative}
+.hero:after{content:"";position:absolute;left:0;right:0;bottom:0;height:14px;background:repeating-linear-gradient(-45deg,var(--hz) 0 18px,#111 18px 36px)}
+.hero h1{font:400 clamp(32px,5.4vw,56px)/1.05 "Black Ops One",Impact,sans-serif;color:var(--hz);margin:0 0 12px;text-wrap:balance}
+.hero p{max-width:760px;margin:0;color:#cfcfc6}
+nav.scroll{display:flex;gap:6px;padding:10px max(5vw,16px);background:var(--bg);border-bottom:1px solid var(--line);overflow-x:auto}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:2}}
+nav a{flex:none;color:var(--ink);text-decoration:none;font-weight:600;font-size:14px;padding:8px 12px;border-radius:999px;border:1px solid var(--line);background:var(--card)}
+nav a:hover,nav a:focus-visible{background:var(--hz);color:#111;outline:none}
+main{max-width:1240px;margin:0 auto;padding:12px max(5vw,16px) 64px}
+h1:first-child{display:none}
+h2{font:400 clamp(24px,3vw,34px)/1.1 "Black Ops One",Impact,sans-serif;margin:56px 0 14px;padding-top:10px;border-top:6px solid var(--hz)}
+p,li{max-width:75ch}
+figure{margin:18px 0;background:#f4f1e8;border-radius:10px;overflow:hidden;box-shadow:0 2px 14px rgba(0,0,0,.18)}
+figure img{display:block;width:100%;height:auto}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;margin:12px 0;background:var(--card);font-size:15px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}th{background:#111;color:var(--hz);font-weight:700}
+pre{background:#111;color:#e9e9e0;padding:16px;border-radius:8px;overflow-x:auto;font-size:14px}code{overflow-wrap:anywhere}
+a{color:light-dark(#0b5cad,#7fb6ff)}hr{border:0;height:0;margin:0}
+html{scroll-padding-top:72px;scroll-behavior:smooth}@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style></head><body>
+<header class="hero"><h1>Cyberdeck wiring guide</h1><p>Pi Zero 2 W and the 3.5" LCD (F), ESP32-P4 with GPS and LoRa, and battery power for both sides. Tap any sheet to open it full size.</p></header>
+<nav class="scroll"><a href="#s0">Before you start</a><a href="#s1">Raspberry Pi Zero 2 W to the 3.5" LCD (F)</a><a href="#s2">ESP32-P4 to the GPS and LoRa modules</a><a href="#s3">ESP32-P4 battery</a><a href="#s4">Raspberry Pi Zero 2 W power</a><a href="#s5">Bring-up order (do one at a time)</a><a href="#s6">Battery life (rough estimates)</a><a href="#s7">Only one battery?</a><a href="#s8">Troubleshooting</a></nav>
+<main><h1>Wearable Cyberdeck: Complete Wiring Guide</h1>
+<p>ESP32-P4 navigator (GPS + LoRa) in the lower body, Raspberry Pi Zero 2 W with the Waveshare 3.5" LCD (F) in the lid.
+Every pin below is the one already used by the firmware and the earlier wiring, so nothing in the code changes.</p>
+<figure><a href="01_overview_complete_wiring.png"><img alt="Overview" src="01_overview_complete_wiring.png" loading="lazy"></a></figure>
+<h2 id="s0">0. Before you start</h2>
+<p><strong>Parts</strong></p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Part</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Guition JC4880P443C (ESP32-P4)</td>
+<td>Has its own LiPo charger + 5 V boost (IP5306) on board</td>
+</tr>
+<tr>
+<td>ATGM336H GPS+BDS</td>
+<td>3.3 V to 5 V supply, 3.3 V UART</td>
+</tr>
+<tr>
+<td>XIAO ESP32S3 + Wio-SX1262</td>
+<td>Meshtastic, already set to PROTO / 115200 / RX 44 / TX 43, region US</td>
+</tr>
+<tr>
+<td>Raspberry Pi Zero 2 W</td>
+<td>Powered on its underside 5 V test pads</td>
+</tr>
+<tr>
+<td>Waveshare 3.5" RPi LCD (F)</td>
+<td>320 x 480, ST7796S (SPI) + GT911 touch (I2C), 13-pin GH1.25 cable</td>
+</tr>
+<tr>
+<td>2 x LiPo 3.7 V 3000 mAh (1S)</td>
+<td>One per side. Buy cells <strong>with a protection board (PCM)</strong></td>
+</tr>
+<tr>
+<td>2 x slide switch</td>
+<td>Rated <strong>2 A DC or more</strong>. The tiny SS12D00 type is only 0.5 A</td>
+</tr>
+<tr>
+<td>TP4056 module, USB-C, <strong>with protection</strong></td>
+<td>The 6-pad version: IN+/IN-, B+/B-, OUT+/OUT-</td>
+</tr>
+<tr>
+<td>DC-DC boost module, 5 V, <strong>3 A or more</strong></td>
+<td>Feeds the Pi, its screen and the side 5 V outlet. Adjustable is fine if you set 5.1 V. Skip the MT3608, which is too weak for this</td>
+</tr>
+<tr>
+<td>USB-C breakout (side/belly port, 5 V <strong>output</strong>)</td>
+<td>Needs <strong>56 kΩ from CC1 and CC2 to VBUS</strong> (remove any 5.1 kΩ-to-GND resistors), or USB-C phones won't take power</td>
+</tr>
+<tr>
+<td>PTC resettable fuse, 1.1 A</td>
+<td>In the side outlet's VBUS line</td>
+</tr>
+<tr>
+<td>5 V solar panel (5 to 6 V, 5 W or more)</td>
+<td>On the top shell, charges the Pi-side LiPo</td>
+</tr>
+<tr>
+<td>1N5819 (or SS34) Schottky diode</td>
+<td>In the solar + lead, stops the battery draining into the panel at night</td>
+</tr>
+<tr>
+<td>MX1.25 2-pin lead</td>
+<td>For the P4's BAT socket</td>
+</tr>
+<tr>
+<td>Wire</td>
+<td>22 AWG silicone for battery/5 V, 26 to 28 AWG for signals</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Wire colours used in every sheet:</strong> red = 5 V or battery +, orange = 3.3 V, black = GND, other colours = signals.</p>
+<p><strong>Safety rules</strong>
+1. Everything unplugged and both switches OFF while soldering.
+2. Solder GND first and the + wire last. Unplug the battery before re-working anything.
+3. Meter every connector for polarity before you plug a battery in. MX1.25 and JST leads often come reversed.
+4. Never short a LiPo. Insulate every joint with heat-shrink. Keep the cells away from the hinge so they can't be pinched.</p>
+<hr />
+<h2 id="s1">1. Raspberry Pi Zero 2 W to the 3.5" LCD (F)</h2>
+<figure><a href="02_pi_zero_to_lcd35F.png"><img alt="Pi to LCD" src="02_pi_zero_to_lcd35F.png" loading="lazy"></a></figure>
+<figure><a href="gif_pi_lcd_step_by_step.gif"><img alt="Step by step" src="gif_pi_lcd_step_by_step.gif" loading="lazy"></a></figure>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>LCD (F) pin</th>
+<th>Pi physical pin</th>
+<th>Pi GPIO (BCM)</th>
+<th>Wire</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>VCC</td>
+<td>4</td>
+<td>5 V</td>
+<td>red</td>
+</tr>
+<tr>
+<td>GND</td>
+<td>6</td>
+<td>GND</td>
+<td>black</td>
+</tr>
+<tr>
+<td>MOSI</td>
+<td>19</td>
+<td>GPIO10</td>
+<td>blue</td>
+</tr>
+<tr>
+<td>MISO</td>
+<td>21</td>
+<td>GPIO9</td>
+<td>purple</td>
+</tr>
+<tr>
+<td>SCLK</td>
+<td>23</td>
+<td>GPIO11</td>
+<td>yellow</td>
+</tr>
+<tr>
+<td>LCD_CS</td>
+<td>24</td>
+<td>GPIO8 (CE0)</td>
+<td>orange</td>
+</tr>
+<tr>
+<td>LCD_DC</td>
+<td>15</td>
+<td>GPIO22</td>
+<td>green</td>
+</tr>
+<tr>
+<td>LCD_RST</td>
+<td>13</td>
+<td>GPIO27</td>
+<td>brown</td>
+</tr>
+<tr>
+<td>LCD_BL</td>
+<td>12</td>
+<td>GPIO18</td>
+<td>pink</td>
+</tr>
+<tr>
+<td>TP_SDA</td>
+<td>3</td>
+<td>GPIO2 (SDA)</td>
+<td>cyan</td>
+</tr>
+<tr>
+<td>TP_SCL</td>
+<td>5</td>
+<td>GPIO3 (SCL)</td>
+<td>lime</td>
+</tr>
+<tr>
+<td>TP_INT</td>
+<td>7</td>
+<td>GPIO4</td>
+<td>grey</td>
+</tr>
+<tr>
+<td>TP_RST</td>
+<td>11</td>
+<td>GPIO17</td>
+<td>indigo</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li>Pin 1 (3V3) is at the <strong>SD-card end</strong> of the header. Odd pins are on the inner row, even pins on the board edge.</li>
+<li>The colours in the drawing may not match your GH1.25 cable. Match each wire by the label printed beside the LCD's connector.</li>
+<li>The (F) can also plug straight onto the 40-pin header, with no cable, if your lid layout allows it.</li>
+<li>Pins 8 and 10 (UART) stay free.</li>
+</ul>
+<p><strong>Software (Raspberry Pi OS Bookworm, from the Waveshare wiki).</strong> Copy <code>st7796s.bin</code> from Waveshare to <code>/lib/firmware/</code>, then add this at the end of the <code>[all]</code> section of <code>/boot/firmware/config.txt</code> and reboot:</p>
+<pre><code>dtparam=spi=on
+dtoverlay=mipi-dbi-spi,speed=48000000
+dtparam=compatible=st7796s\0panel-mipi-dbi-spi
+dtparam=width=320,height=480,width-mm=49,height-mm=79
+dtparam=reset-gpio=27,dc-gpio=22,backlight-gpio=18
+dtoverlay=goodix,addr=0x5d
+</code></pre>
+<p>Full steps: <a href="https://www.waveshare.com/wiki/3.5inch_RPi_LCD_(F)">https://www.waveshare.com/wiki/3.5inch_RPi_LCD_(F)</a></p>
+<hr />
+<h2 id="s2">2. ESP32-P4 to the GPS and LoRa modules</h2>
+<figure><a href="03_esp32p4_gps_lora.png"><img alt="P4 GPS LoRa" src="03_esp32p4_gps_lora.png" loading="lazy"></a></figure>
+<figure><a href="gif_p4_gps_lora_data.gif"><img alt="Data flow" src="gif_p4_gps_lora_data.gif" loading="lazy"></a></figure>
+<p>Everything goes to the 2x13 header <strong>JP1</strong>. Pin 1 (3V3) is top left. Odd pins run down the left column, even pins down the right.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Module pin</th>
+<th>JP1 pin</th>
+<th>P4 signal</th>
+<th>Wire</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GPS VCC</td>
+<td>1</td>
+<td>3V3</td>
+<td>orange</td>
+</tr>
+<tr>
+<td>GPS GND</td>
+<td>5</td>
+<td>GND</td>
+<td>black</td>
+</tr>
+<tr>
+<td>GPS TX</td>
+<td>19</td>
+<td>GPIO32 (P4 RX)</td>
+<td>blue</td>
+</tr>
+<tr>
+<td>GPS RX</td>
+<td>8</td>
+<td>GPIO33 (P4 TX)</td>
+<td>teal</td>
+</tr>
+<tr>
+<td>GPS PPS (optional)</td>
+<td>21</td>
+<td>GPIO28</td>
+<td>grey</td>
+</tr>
+<tr>
+<td>XIAO 5V</td>
+<td>2</td>
+<td>5V</td>
+<td>red</td>
+</tr>
+<tr>
+<td>XIAO GND</td>
+<td>6</td>
+<td>GND</td>
+<td>black</td>
+</tr>
+<tr>
+<td>XIAO D6 / TX (GPIO43)</td>
+<td>10</td>
+<td>GPIO31 (P4 RX)</td>
+<td>green</td>
+</tr>
+<tr>
+<td>XIAO D7 / RX (GPIO44)</td>
+<td>12</td>
+<td>GPIO30 (P4 TX)</td>
+<td>yellow</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li>TX always goes to RX. If a link shows nothing, swapping that pair is harmless.</li>
+<li>Run the GPS from <strong>3V3 (pin 1)</strong>, not straight from the LiPo.</li>
+<li><strong>Don't</strong> use the 4-pin MX1.25 "UART" plug for the radio. It's tied to the RS-485 chip. Avoid GPIO34/35 (strapping pins).</li>
+<li>Check it works: <strong>Tools &gt; System</strong> shows <code>MESH UART LINKED</code> with rx counting up, and GPS sentences with 0 errors.</li>
+<li>Spare for later: GPIO29, 49, 50, 51, 52, and I2C_SDA/SCL (pins 23/25) for the BNO085 and AHT20+BMP280.</li>
+<li>Keep the GPS patch antenna facing the sky and away from the LoRa antenna.</li>
+</ul>
+<hr />
+<h2 id="s3">3. ESP32-P4 battery: LiPo 3000 mAh + slide switch</h2>
+<figure><a href="04_esp32p4_battery_switch.png"><img alt="P4 battery" src="04_esp32p4_battery_switch.png" loading="lazy"></a></figure>
+<figure><a href="gif_p4_battery_flow.gif"><img alt="P4 power flow" src="gif_p4_battery_flow.gif" loading="lazy"></a></figure>
+<p>The Guition board already has a LiPo charger and 5 V boost (IP5306) feeding the whole board, so you only add a switch in the battery's + lead.</p>
+<ol>
+<li>LiPo <strong>+</strong> (red) to the slide switch <strong>COM</strong> (middle pin).</li>
+<li>Switch <strong>outer pin</strong> to the <strong>red</strong> wire of the MX1.25 plug.</li>
+<li>LiPo <strong>-</strong> (black) straight to the <strong>black</strong> wire of the plug. Don't switch the ground.</li>
+<li>Meter the board's <strong>BAT</strong> socket (+ and - are marked beside it), check the plug matches, then plug in.</li>
+</ol>
+<p><strong>Using it</strong>
+- <strong>ON:</strong> switch ON. The board boots from the battery. If the screen stays dark, tap <strong>SW3</strong> once. On this board's schematic SW3 is the IP5306 power key.
+- <strong>Charge:</strong> plug USB-C into the board <strong>with the switch ON</strong> (the charge current also flows through the switch). With the switch OFF the board still runs from USB, but the battery doesn't charge.
+- The IP5306 can switch itself off when the load is very low (under about 45 mA for about 30 s). The P4 with its screen on draws far more than that, so you shouldn't hit this.</p>
+<hr />
+<h2 id="s4">4. Raspberry Pi Zero 2 W power: TP4056, solar, switch, boost, board pads, side 5 V outlet</h2>
+<figure><a href="05_pi_zero_power_tp4056_boost.png"><img alt="Pi power chain" src="05_pi_zero_power_tp4056_boost.png" loading="lazy"></a></figure>
+<figure><a href="gif_pi_power_flow.gif"><img alt="Pi power flow" src="gif_pi_power_flow.gif" loading="lazy"></a></figure>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>From</th>
+<th>To</th>
+<th>Wire</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Solar panel +</td>
+<td>1N5819 diode (band toward the TP4056) then TP4056 IN+</td>
+<td>red</td>
+</tr>
+<tr>
+<td>Solar panel -</td>
+<td>TP4056 IN-</td>
+<td>black</td>
+</tr>
+<tr>
+<td>LiPo +</td>
+<td>TP4056 B+</td>
+<td>red</td>
+</tr>
+<tr>
+<td>LiPo -</td>
+<td>TP4056 B-</td>
+<td>black</td>
+</tr>
+<tr>
+<td>TP4056 OUT+</td>
+<td>Slide switch COM (middle)</td>
+<td>red</td>
+</tr>
+<tr>
+<td>Slide switch outer pin</td>
+<td>Boost VIN+</td>
+<td>red</td>
+</tr>
+<tr>
+<td>TP4056 OUT-</td>
+<td>Boost VIN-</td>
+<td>black</td>
+</tr>
+<tr>
+<td>Boost VOUT+ (5.1 V)</td>
+<td>Pi <strong>5V pad</strong> (underside)</td>
+<td>red, 22 AWG</td>
+</tr>
+<tr>
+<td>Boost VOUT+</td>
+<td>1.1 A PTC fuse then side USB-C <strong>VBUS</strong></td>
+<td>red</td>
+</tr>
+<tr>
+<td>Boost VOUT-</td>
+<td>Pi <strong>GND pad</strong> (underside) <strong>and</strong> side USB-C <strong>GND</strong></td>
+<td>black, 22 AWG</td>
+</tr>
+</tbody>
+</table></div>
+<ol>
+<li><strong>Set the boost first.</strong> Connect only the battery side, switch ON, and turn the trimmer until VOUT reads <strong>5.1 V</strong>. Switch OFF, then wire the Pi and the outlet.</li>
+<li><strong>Solder to the pads</strong> (pad sheet at the end of this section). Check with continuity mode first: the 5V pad must beep to header pin 2 or 4, and the GND pad to header pin 6.</li>
+<li>Tin the pad, tin the wire, and hold the iron for about 2 s. Add a dab of hot glue as strain relief.</li>
+<li><strong>Side USB-C is a 5 V outlet.</strong> For a USB-C port to give power, CC1 and CC2 each need a 56 kΩ resistor to VBUS. Many breakouts ship with 5.1 kΩ to GND for charging, so remove those. A USB-A socket instead needs no resistors. The outlet is live only with the switch ON. Budget about 1 A for it, which the 1.1 A fuse enforces.</li>
+<li><strong>Solar on the top shell.</strong> Run a 2-core lead (24 AWG is fine) from the panel through the hinge to the TP4056, with a little slack so it doesn't flex at one point. Put the diode at the TP4056 end, inside the case, and cover it with heat-shrink.</li>
+</ol>
+<p><strong>Using it</strong>
+- <strong>Charge:</strong> sun on the panel, or USB-C into the TP4056's own port. Red LED = charging, blue = full. This works with the switch OFF. Don't use both at once.
+- On weak or cloudy light the panel's voltage sags and charging slows or stops. That's normal for a TP4056, which has no solar tracking.
+- <strong>Run:</strong> switch ON. The Pi boots from 5.1 V on its pads, and the side outlet goes live. Leave the Pi's PWR micro-USB empty while on battery.
+- Always run <code>sudo poweroff</code> and wait for the green LED to stop before switching OFF, or the SD card can corrupt.</p>
+<figure><a href="06_pi_zero_underside_pads.png"><img alt="Pi underside pads" src="06_pi_zero_underside_pads.png" loading="lazy"></a></figure>
+<hr />
+<h2 id="s5">5. Bring-up order (do one at a time)</h2>
+<ol>
+<li><strong>P4 power:</strong> battery + switch + plug. Switch ON. Board boots and Home shows the battery level. Plug in USB-C to see it charging.</li>
+<li><strong>GPS:</strong> 4 wires. Tools &gt; System shows sentences. Go outside for a fix.</li>
+<li><strong>LoRa:</strong> 4 wires. MESH UART shows LINKED within about 20 s.</li>
+<li><strong>Pi power without the Pi:</strong> TP4056, battery, switch, boost. Set 5.1 V and confirm it with the meter. Then add the solar panel and check the red LED lights in sunlight.</li>
+<li><strong>Pi pads and outlet:</strong> solder the 5V and GND wires and do the continuity checks. Boot the Pi with no screen first. Then test the side outlet with a phone.</li>
+<li><strong>LCD (F):</strong> 13 wires, then the <code>config.txt</code> lines. Reboot.</li>
+<li><strong>Keyboard:</strong> pair "Cyberdeck Keys" from the Pi's Bluetooth menu.</li>
+</ol>
+<h2 id="s6">6. Battery life (rough estimates)</h2>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Side</th>
+<th>Typical draw</th>
+<th>Runtime on 3000 mAh</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ESP32-P4 + 4.3" screen + GPS + XIAO</td>
+<td>about 1.5 to 2.5 W</td>
+<td>about 4 to 6 h</td>
+</tr>
+<tr>
+<td>Pi Zero 2 W + 3.5" LCD (F)</td>
+<td>about 2.5 to 4 W</td>
+<td>about 2.5 to 3.5 h, less while the side outlet charges something</td>
+</tr>
+</tbody>
+</table></div>
+<p>These are estimates, not measurements. Lower brightness and turning WiFi off on the Pi help the most.</p>
+<h2 id="s7">7. Only one battery?</h2>
+<p>If you'd rather run both sides from <strong>one</strong> 3000 mAh cell: put the cell on the TP4056 (B+/B-) and take <strong>TP4056 OUT+ through one switch</strong>. From the switch output, feed both the boost (for the Pi) and the P4's BAT socket. Then <strong>charge only through the TP4056 (its USB-C or the solar panel)</strong>, because the P4's own charger would also be connected to the same cell. Expect each side's runtime to roughly halve.</p>
+<h2 id="s8">8. Troubleshooting</h2>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>Check</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>P4 dead on battery</td>
+<td>Switch ON, plug polarity, tap SW3</td>
+</tr>
+<tr>
+<td>P4 battery never charges</td>
+<td>Switch must be ON while USB-C is in</td>
+</tr>
+<tr>
+<td>"No radio"</td>
+<td>D6/D7 swapped, GND missing, or the XIAO's serial module is off</td>
+</tr>
+<tr>
+<td>GPS 0 sentences</td>
+<td>GPS TX must go to pin 19, plus 3V3 and GND</td>
+</tr>
+<tr>
+<td>Pi rainbow screen or reboots</td>
+<td>Boost below 5 V or too weak. Set 5.1 V and use a 2 A+ module with 22 AWG wire</td>
+</tr>
+<tr>
+<td>Side outlet gives no power to a USB-C phone</td>
+<td>CC1/CC2 need 56 kΩ to VBUS. Also check the switch is ON and the PTC fuse</td>
+</tr>
+<tr>
+<td>Solar doesn't charge</td>
+<td>Diode backwards (band goes toward the TP4056), too little light, or the panel is under 5 V</td>
+</tr>
+<tr>
+<td>LCD white or blank</td>
+<td><code>config.txt</code> lines, <code>st7796s.bin</code> in <code>/lib/firmware</code>, CS/DC/RST wires</td>
+</tr>
+<tr>
+<td>Touch dead</td>
+<td>TP_SDA/SCL on pins 3/5, TP_INT pin 7, TP_RST pin 11, <code>goodix</code> overlay</td>
+</tr>
+</tbody>
+</table></div>
+<hr />
+<p>Sources: Waveshare 3.5inch RPi LCD (F) wiki; Waveshare Raspberry Pi Zero 2 W test-pad map; Guition JC4880P443C schematic (1_PWR, 4_USB&amp;IO).</p></main></body></html>
