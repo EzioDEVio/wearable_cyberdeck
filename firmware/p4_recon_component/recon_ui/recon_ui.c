@@ -14,11 +14,12 @@
 
 #define TAG "recon.ui"
 
-/* deck palette */
-#define COL_BG      lv_color_hex(0x000000)
+/* deck palette — matches the Navigator app's ui.h (COL_BG / COL_YELLOW) so the
+ * full-screen Recon layer reads as a native page. */
+#define COL_BG      lv_color_hex(0x0B0C09)
 #define COL_GREEN   lv_color_hex(0x27d07a)
 #define COL_DGREEN  lv_color_hex(0x0d5a38)
-#define COL_YELLOW  lv_color_hex(0xf2c400)
+#define COL_YELLOW  lv_color_hex(0xE8C21E)
 #define COL_RED     lv_color_hex(0xff4040)
 #define COL_GREY    lv_color_hex(0x606060)
 

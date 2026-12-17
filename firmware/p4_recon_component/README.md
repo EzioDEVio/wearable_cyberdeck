@@ -24,33 +24,60 @@ list(APPEND EXTRA_COMPONENT_DIRS "${CMAKE_SOURCE_DIR}/../firmware/recon_protocol
 ## 2. Provide the link to the C6
 `recon_client` is link-agnostic. Give it a writer and feed it RX bytes.
 
-**On-board (final):** use the private ESP-Hosted SDIO channel — the host-side
-counterpart of `recon_transport_sdio.c`. `link_write` enqueues on the recon
-if_type; your SDIO RX handler calls `recon_client_feed(buf,len)`.
+**On-board (final):** use `recon_host_link.c` (shipped in `recon_client/`). It is
+the host-side counterpart of the C6's `recon_transport_sdio.c` and rides the same
+supported ESP-Hosted **custom-data** channel (esp_hosted 2.11.x) — no private
+if_type, no transport changes:
 
-**Bench (first):** point it at a UART wired to the C6.
+| direction | call | msg-id |
+|-----------|------|--------|
+| host → C6 | `esp_hosted_send_custom_data(RECON_MSGID_CMD, …)` | `0x5245434D` `'RECM'` |
+| C6 → host | `esp_hosted_register_custom_callback(RECON_MSGID_EVT, cb)` | `0x52454556` `'REEV'` |
+
+`recon_host_link_attach()` registers the inbound callback and starts an RX task
+that drains into `recon_client_feed()` — you do **not** wire RX yourself.
 
 ```c
 #include "recon_client.h"
-#include "recon_ui.h"
+#include "recon_host_link.h"
 
-static int c6_write(const uint8_t *b, uint32_t n){ /* sdio or uart send */ return 0; }
 static void on_recon_update(void){ recon_ui_mark_dirty(); }   // thread-safe flag
 
-void recon_feature_init(lv_obj_t *tabview){
+void recon_feature_init(void){
     recon_client_config_t cc = {
-        .link_write  = c6_write,
+        .link_write  = recon_host_link_writer(),   // host -> C6 (custom-data)
         .on_update   = on_recon_update,
-        .capture_dir = "/captures",     // must exist on the mounted SD
+        .capture_dir = "/captures",                // must exist on the mounted SD
     };
     recon_client_init(&cc);
-
-    lv_obj_t *tab = lv_tabview_add_tab(tabview, "Recon");   // or any container
-    recon_ui_create(tab);
+    recon_host_link_attach();      // AFTER esp_hosted is up — see note below
 }
 ```
-Call `recon_feature_init(...)` where the other tabs are built. From your SDIO/UART
-RX path call `recon_client_feed(bytes, len)`.
+
+**Call `recon_host_link_attach()` only after the esp-hosted link to the C6 is
+up.** In the Navigator app that is after `net_task` reports ready (the C6 link
+comes up once `esp_wifi_init` succeeds). Registering earlier is harmless but the
+callback won't fire until the slave is running.
+
+**Bench (first):** `recon_client` can equally take a UART writer and be fed from a
+UART RX ISR — the API is identical; only the writer/feed differ.
+
+## 2b. Full-screen Recon from the TOOLS tab
+Ezio's chosen placement: the Recon tool opens as a **full-screen layer** from the
+TOOLS (Utilities) tab, not as an 11th tab. The glue lives in
+`examples/p4_navigator/page_recon.c` + `page_recon.h` (copy into the app's
+`main/ui/`). It uses the deck's own `ui_fullscreen()` and palette; `recon_ui.c`
+itself stays deck-agnostic. Add the entry button to `page_utils.c`:
+
+```c
+#include "page_recon.h"
+/* inside page_utils_create(...) — a RECON button among the tools: */
+lv_obj_t *b = ui_btn(tab, "\xE2\x9A\xA0 RECON");   // or ui_btn_red(...)
+lv_obj_add_event_cb(b, recon_btn_cb, LV_EVENT_CLICKED, NULL);
+/* ... */
+static void recon_btn_cb(lv_event_t *e){ (void)e; page_recon_open(); }
+```
+`page_recon.c` is marked where to confirm the exact `ui.h` helper names.
 
 ## 3. (optional) Feed GPS for real drone bearings
 When the deck has a GPS fix, call:
