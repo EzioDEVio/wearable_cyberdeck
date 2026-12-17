@@ -133,6 +133,27 @@ With a fix, drones that broadcast a location are plotted at their true bearing a
 range on the radar. Without it, they're placed by signal strength (range) at a
 stable angle and ringed grey to show the bearing is estimated.
 
+## 3b. Flashing the C6 from the deck (no adapter) — recon_c6flash
+`recon_c6flash/` embeds the integrated C6 image and flashes it to the C6 over the
+existing SDIO link — **no USB-UART adapter**. It is the "Phase 2" step and is kept
+separate so the normal app build doesn't depend on the ~1.2 MB image.
+
+Integration (do this only for the C6-flash build):
+1. Build the C6 image first: `firmware/c6_onboard` → `build/network_adapter.bin`.
+2. Copy that file into `components/recon_c6flash/network_adapter.bin` (not committed;
+   `EMBED_FILES` fails the build if it's missing — that's the reminder).
+3. Add `recon_c6flash` to the app's `main/CMakeLists.txt` REQUIRES.
+4. The Recon page's footer gains an **"UPDATE C6 FW"** button (see
+   `examples/p4_navigator/page_recon.c`). One tap runs it on a background task:
+   **safe probe → (if a spare slot exists) write to the spare slot → log**. The
+   stock slave is kept; the C6 rolls back to it if the new image can't confirm the
+   P4 link. Watch the serial monitor (tag `recon.c6flash`) for probe/flash/result.
+   If the probe reports no spare slot, it aborts without writing (that case needs
+   the adapter).
+
+Do this with the deck in view the first time — it's the only step that writes to
+the C6.
+
 ## 4. Captures
 PMKID/EAPOL frames stream from the C6 and are written to `<capture_dir>/eapol_*.bin`
 as length-prefixed raw 802.11 frames (`[u16 len][frame]…`). Convert to pcap or a

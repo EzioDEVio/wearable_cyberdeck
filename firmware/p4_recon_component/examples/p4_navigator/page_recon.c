@@ -21,6 +21,7 @@
 #include "recon_client.h"
 #include "recon_host_link.h"
 #include "recon_ble_p4.h"    /* P4-side BLE recon (shares the NimBLE host) */
+#include "recon_c6flash.h"   /* one-tap C6 firmware update (Phase 2) */
 #include "app_config.h"      /* SD_ROOT ("/sdcard") */
 
 static lv_obj_t *s_layer;    /* built once, then shown/hidden */
@@ -42,6 +43,19 @@ void page_recon_link_init(void)
     recon_host_link_attach();                       /* register C6 -> host callback */
     recon_ble_p4_init();                            /* register P4 NimBLE scanner */
     s_link_ready = true;
+}
+
+/* One-tap C6 firmware update. Spawns a background task (probe -> flash -> log);
+ * watch the serial monitor (tag "recon.c6flash") for progress. Self-gates on the
+ * safe probe and aborts without writing if the C6 has no spare slot. */
+static void c6_update_cb(lv_event_t *e)
+{
+    (void)e;
+    if (recon_c6flash_start_task())
+        ui_toast("C6 update started - watch the serial log");
+    else
+        ui_toast(recon_c6flash_busy() ? "C6 update already running"
+                                      : "C6 update could not start");
 }
 
 /* Back: leave recon mode (C6 returns to NORMAL Wi-Fi), then hide the layer. */
@@ -85,6 +99,19 @@ static void build_layer(void)
     lv_obj_set_width(body, lv_pct(100));
     lv_obj_set_flex_grow(body, 1);
     recon_ui_create(body);
+
+    /* footer: one-tap C6 firmware update (Phase 2). Only meaningful when the app
+     * was built with the recon_c6flash component (embedded C6 image). */
+    lv_obj_t *foot = lv_obj_create(s_layer);
+    lv_obj_remove_style_all(foot);
+    lv_obj_set_width(foot, lv_pct(100));
+    lv_obj_set_height(foot, BTN_H + 8);
+    lv_obj_set_flex_flow(foot, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(foot, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_hor(foot, 8, 0);
+    lv_obj_set_style_pad_gap(foot, 10, 0);
+    ui_btn_red(foot, LV_SYMBOL_DOWNLOAD " UPDATE C6 FW", c6_update_cb, NULL);
+    ui_label(foot, FONT_TINY, COL_DIM, "probe + write C6 spare slot; stock kept");
 }
 
 /* Called by the RECON button on the TOOLS tab. */

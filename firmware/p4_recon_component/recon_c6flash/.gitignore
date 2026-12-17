@@ -1,0 +1,3 @@
+# The embedded C6 image is a build artifact of firmware/c6_onboard, not committed.
+# Copy it here before a Phase-2 build (see CMakeLists.txt).
+network_adapter.bin
