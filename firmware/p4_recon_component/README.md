@@ -63,21 +63,38 @@ callback won't fire until the slave is running.
 UART RX ISR — the API is identical; only the writer/feed differ.
 
 ## 2b. Full-screen Recon from the TOOLS tab
-Ezio's chosen placement: the Recon tool opens as a **full-screen layer** from the
-TOOLS (Utilities) tab, not as an 11th tab. The glue lives in
+Chosen placement: the Recon tool opens as a **full-screen layer** from the TOOLS
+(Utilities) tab, not as an 11th tab. The glue lives in
 `examples/p4_navigator/page_recon.c` + `page_recon.h` (copy into the app's
-`main/ui/`). It uses the deck's own `ui_fullscreen()` and palette; `recon_ui.c`
-itself stays deck-agnostic. Add the entry button to `page_utils.c`:
+`main/ui/`; `main/` already globs `ui/*.c`). It owns both the client wiring and
+the full-screen layer, using the deck's own `ui_fullscreen()`/`ui_btn()`/
+`ui_label()` and palette; `recon_ui.c` stays deck-agnostic. **Verified building
+in p4_navigator (IDF 5.5.4, esp32p4).**
 
-```c
-#include "page_recon.h"
-/* inside page_utils_create(...) — a RECON button among the tools: */
-lv_obj_t *b = ui_btn(tab, "\xE2\x9A\xA0 RECON");   // or ui_btn_red(...)
-lv_obj_add_event_cb(b, recon_btn_cb, LV_EVENT_CLICKED, NULL);
-/* ... */
-static void recon_btn_cb(lv_event_t *e){ (void)e; page_recon_open(); }
-```
-`page_recon.c` is marked where to confirm the exact `ui.h` helper names.
+Two integration points in the app:
+
+1. **`net.c`** — call the wiring once in `net_task`, right after `esp_wifi_init()`
+   succeeds (same spot as `ble_kbd_init()`; the esp-hosted link is up there):
+   ```c
+   #include "page_recon.h"
+   page_recon_link_init();     // recon_client_init + recon_host_link_attach
+   ```
+   `net_status_t.ready` is only raised on STA start / Wi-Fi-off, so it is **not**
+   the hook — use the post-`esp_wifi_init()` point. The link is independent of
+   whether Wi-Fi is enabled in settings.
+
+2. **`page_utils.c`** — add the entry button (the app's `ui_btn` signature is
+   `ui_btn(parent, text, cb, user)`):
+   ```c
+   #include "page_recon.h"
+   static void recon_btn_cb(lv_event_t *e){ (void)e; page_recon_open(); }
+   /* inside the tools list: */
+   ui_btn_red(list, "\xE2\x9A\xA0 RECON", recon_btn_cb, NULL);
+   ```
+
+`page_recon_open()` shows a toast instead of opening if the link isn't initialised
+yet, and BACK **hides** the layer (does not delete it) because recon_ui's 80 ms
+timer holds pointers into the page — see the header of `page_recon.c`.
 
 ## 3. (optional) Feed GPS for real drone bearings
 When the deck has a GPS fix, call:
@@ -89,9 +106,12 @@ range on the radar. Without it, they're placed by signal strength (range) at a
 stable angle and ringed grey to show the bearing is estimated.
 
 ## 4. Captures
-PMKID/EAPOL frames stream from the C6 and are written to `/captures/eapol_*.bin`
+PMKID/EAPOL frames stream from the C6 and are written to `<capture_dir>/eapol_*.bin`
 as length-prefixed raw 802.11 frames (`[u16 len][frame]…`). Convert to pcap or a
-hashcat 22000 file on a PC. Create `/captures` on the SD (or change `capture_dir`).
+hashcat 22000 file on a PC. On the deck the SD card mounts at `SD_ROOT` (`/sdcard`),
+so `capture_dir` is `"/sdcard/captures"` (the glue creates it at init). The
+component's built-in default is `/captures`; always pass the right path for your
+mount via `recon_client_config_t.capture_dir`.
 
 ## Notes
 - LVGL 9 is assumed (the app uses LVGL 9). If your managed LVGL component is named

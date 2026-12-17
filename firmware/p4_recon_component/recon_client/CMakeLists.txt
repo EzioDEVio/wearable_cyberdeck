@@ -9,7 +9,7 @@
 idf_component_register(
     SRCS "recon_client.c" "recon_host_link.c"
     INCLUDE_DIRS "include"
-    REQUIRES recon_protocol esp_timer fatfs esp_hosted
+    REQUIRES recon_protocol esp_timer fatfs espressif__esp_hosted
 )
 
 if(NOT DEFINED RECON_HOST_NO_ESP_HOSTED)

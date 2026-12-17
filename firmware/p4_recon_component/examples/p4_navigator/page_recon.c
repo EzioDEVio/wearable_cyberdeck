@@ -1,46 +1,64 @@
 /*
- * page_recon.c  —  Navigator-app glue: open the Recon tool as a FULL-SCREEN
- * layer from the TOOLS (Utilities) tab, in the deck's look.
+ * page_recon.c  —  Navigator-app glue: wire the recon client to the C6 and open
+ * the Recon tool as a FULL-SCREEN layer from the TOOLS (Utilities) tab.
  *
- * Drop this into the Navigator app's main/ui/ next to the other page_*.c files
- * and add a "RECON" button to page_utils.c (see README, "Full-screen from
- * TOOLS"). It depends on the deck's own ui.h helpers (ui_fullscreen, COL_*,
- * FONT_*). recon_ui.c stays deck-agnostic; this file is the only deck coupling.
+ * This is the ONLY deck-coupled file; recon_ui.c itself stays deck-agnostic.
+ * It uses the app's own ui.h helpers (ui_fullscreen, ui_btn, ui_label, ui_toast,
+ * COL_*, FONT_STENCIL_M). This version is verified building in p4_navigator
+ * (ESP-IDF 5.5.4, esp32p4).
  *
- * VERIFY the exact ui.h signatures against the app before building:
- *   - lv_obj_t *ui_fullscreen(void);    // full-screen layer above the shell
- *   - COL_BG / COL_YELLOW / COL_TEXT, FONT_STENCIL_M / FONT_TINY
- * If a helper name differs, adjust the three call sites below — nothing else.
+ * Two deliberate safety choices, both load-bearing:
+ *  1) BACK HIDES the layer, it does not delete it. recon_ui has no destroy hook
+ *     and its 80 ms lv_timer keeps pointers into the page objects; deleting the
+ *     layer would leave the timer dereferencing freed memory. We build the layer
+ *     once and toggle its hidden flag.
+ *  2) page_recon_open() refuses (toast) until page_recon_link_init() has run,
+ *     because recon_ui calls into recon_client whose lock is NULL before init.
  */
 #include "lvgl.h"
-#include "ui.h"              /* deck palette + helpers (ui_fullscreen, COL_*, FONT_*) */
+#include "ui.h"              /* deck palette + helpers */
 #include "recon_ui.h"
 #include "recon_client.h"
+#include "recon_host_link.h"
+#include "app_config.h"      /* SD_ROOT ("/sdcard") */
 
-static lv_obj_t *s_layer;    /* the open full-screen layer, or NULL */
+static lv_obj_t *s_layer;    /* built once, then shown/hidden */
+static bool      s_link_ready;
 
-/* Back: leave recon mode (C6 returns to NORMAL Wi-Fi) and close the layer. */
+/* recon_client -> UI: thread-safe dirty flag consumed on the LVGL task. */
+static void on_recon_update(void) { recon_ui_mark_dirty(); }
+
+/* Called once from net_task after esp_wifi_init() (esp-hosted link is up). */
+void page_recon_link_init(void)
+{
+    if (s_link_ready) return;
+    recon_client_config_t cc = {
+        .link_write  = recon_host_link_writer(),   /* host -> C6 custom-data */
+        .on_update   = on_recon_update,
+        .capture_dir = SD_ROOT "/captures",         /* SD mount, created on init */
+    };
+    if (recon_client_init(&cc) != ESP_OK) return;
+    recon_host_link_attach();                       /* register C6 -> host callback */
+    s_link_ready = true;
+}
+
+/* Back: leave recon mode (C6 returns to NORMAL Wi-Fi), then hide the layer. */
 static void recon_back_cb(lv_event_t *e)
 {
     (void)e;
     recon_client_set_mode(RECON_MODE_NORMAL);
     recon_client_stop();
-    if (s_layer) { lv_obj_del(s_layer); s_layer = NULL; }
+    if (s_layer) lv_obj_add_flag(s_layer, LV_OBJ_FLAG_HIDDEN);
 }
 
-/* Called by the RECON button on the TOOLS tab. */
-void page_recon_open(void)
+static void build_layer(void)
 {
-    if (s_layer) return;                     /* already open */
-
-    s_layer = ui_fullscreen();               /* full-screen layer above the tabs */
-    lv_obj_set_style_bg_color(s_layer, COL_BG, 0);
-    lv_obj_set_style_bg_opa(s_layer, LV_OPA_COVER, 0);
+    s_layer = ui_fullscreen();                 /* child of lv_layer_top() */
     lv_obj_set_flex_flow(s_layer, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_all(s_layer, 0, 0);
     lv_obj_set_style_pad_row(s_layer, 0, 0);
 
-    /* --- hazard-tape header: [< BACK]  ⚠ RECON  ------------------------- */
+    /* hazard-tape header: [< BACK]   ⚠ RECON */
     lv_obj_t *hdr = lv_obj_create(s_layer);
     lv_obj_remove_style_all(hdr);
     lv_obj_set_width(hdr, lv_pct(100));
@@ -52,27 +70,25 @@ void page_recon_open(void)
     lv_obj_set_style_pad_hor(hdr, 8, 0);
     lv_obj_set_style_pad_gap(hdr, 10, 0);
 
-    lv_obj_t *back = lv_btn_create(hdr);
-    lv_obj_set_height(back, 30);
-    lv_obj_set_style_bg_color(back, COL_BG, 0);
-    lv_obj_set_style_radius(back, 2, 0);
-    lv_obj_add_event_cb(back, recon_back_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *bl = lv_label_create(back);
-    lv_label_set_text(bl, LV_SYMBOL_LEFT " BACK");
-    lv_obj_set_style_text_color(bl, COL_YELLOW, 0);
-    lv_obj_center(bl);
+    ui_btn(hdr, LV_SYMBOL_LEFT " BACK", recon_back_cb, NULL);
+    lv_obj_t *title = ui_label(hdr, FONT_STENCIL_M, COL_BG, "\xE2\x9A\xA0 RECON");
+    (void)title;
 
-    lv_obj_t *title = lv_label_create(hdr);
-    lv_label_set_text(title, "\xE2\x9A\xA0 RECON");
-    lv_obj_set_style_text_color(title, COL_BG, 0);
-#ifdef FONT_STENCIL_M
-    lv_obj_set_style_text_font(title, FONT_STENCIL_M, 0);
-#endif
-
-    /* --- body: the deck-agnostic recon page (mode bar + tables + radar) --- */
+    /* body: the deck-agnostic recon page (mode bar + tables + radar) */
     lv_obj_t *body = lv_obj_create(s_layer);
     lv_obj_remove_style_all(body);
     lv_obj_set_width(body, lv_pct(100));
     lv_obj_set_flex_grow(body, 1);
     recon_ui_create(body);
+}
+
+/* Called by the RECON button on the TOOLS tab. */
+void page_recon_open(void)
+{
+    if (!s_link_ready) { ui_toast("Recon: C6 link not ready yet"); return; }
+    if (!s_layer) build_layer();
+    else {
+        lv_obj_clear_flag(s_layer, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_foreground(s_layer);
+    }
 }
