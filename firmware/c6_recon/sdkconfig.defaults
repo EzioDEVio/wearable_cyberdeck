@@ -9,6 +9,10 @@ CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=n
 CONFIG_BT_NIMBLE_ROLE_BROADCASTER=n
 CONFIG_BT_NIMBLE_EXT_ADV=y
 CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
+# scan-only observer never pairs; disabling the Security Manager also avoids a
+# link error where ble_hs.c references ble_sm_deinit() but ble_sm.c isn't built
+# (no connection roles) on ESP-IDF 5.5.4
+CONFIG_BT_NIMBLE_SECURITY_ENABLE=n
 
 # --- WiFi: allow promiscuous RX; software coex so WiFi+BLE run together ---
 CONFIG_ESP_WIFI_ENABLED=y
