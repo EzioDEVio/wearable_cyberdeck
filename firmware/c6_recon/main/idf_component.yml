@@ -1,0 +1,5 @@
+## For the ON-BOARD (SDIO) build, add the esp-hosted slave dependency here and
+## set RECON_WITH_ESP_HOSTED=1. For the standalone UART test build, leave as-is.
+dependencies:
+  idf: ">=5.3"
+#  espressif/esp_hosted: "~2.3.0"   # uncomment for on-board SDIO build

@@ -1,0 +1,79 @@
+/*
+ * recon_client.h  —  P4 (host) side of the recon link.
+ *
+ * Drop-in ESP-IDF component for the P4 Navigator app. It:
+ *   - frames/sends RECON commands to the C6 and parses inbound events,
+ *   - keeps in-RAM lists of discovered APs / stations / BLE devices / drones
+ *     for the UI to render,
+ *   - writes PMKID/EAPOL captures to the P4 microSD under /captures.
+ *
+ * The byte link is pluggable: on the board it is the private ESP-Hosted SDIO
+ * channel (provide a writer + feed RX); for bench testing it can be a UART to
+ * the C6. The UI layer (recon_ui) only talks to this API, never to the wire.
+ */
+#ifndef RECON_CLIENT_H
+#define RECON_CLIENT_H
+
+#include <stdint.h>
+#include <stdbool.h>
+#include "esp_err.h"
+#include "recon_protocol.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define RC_AP_MAX     64
+#define RC_STA_MAX    96
+#define RC_BLE_MAX    96
+#define RC_DRONE_MAX  16
+
+typedef struct { recon_ap_evt_t  ap;    int64_t last_ms; bool used; } rc_ap_t;
+typedef struct { recon_sta_evt_t sta;   int64_t last_ms; bool used; } rc_sta_t;
+typedef struct { recon_bledev_evt_t ble;int64_t last_ms; bool used; } rc_ble_t;
+typedef struct { recon_drone_evt_t drone;int64_t last_ms;bool used; } rc_drone_t;
+
+/* byte writer to the C6 link (SDIO on board, UART on bench). Return 0 on ok. */
+typedef int (*rc_link_write_fn)(const uint8_t *buf, uint32_t len);
+
+/* notified when any list changes or a new drone appears, so the UI can refresh.
+ * Runs on the client task; keep it short (e.g. set an LVGL-safe flag). */
+typedef void (*rc_update_cb_t)(void);
+
+typedef struct {
+    rc_link_write_fn link_write;
+    rc_update_cb_t   on_update;       /* optional */
+    const char      *capture_dir;     /* default "/captures" (set NULL to skip) */
+} recon_client_config_t;
+
+esp_err_t recon_client_init(const recon_client_config_t *cfg);
+
+/* feed inbound bytes from the C6 link (SDIO RX / UART RX). */
+void recon_client_feed(const uint8_t *bytes, uint32_t len);
+
+/* ---- commands to the C6 (thin wrappers; each returns after sending) ------ */
+esp_err_t recon_client_get_caps(void);
+esp_err_t recon_client_set_mode(recon_mode_t mode);
+esp_err_t recon_client_set_channel(uint8_t ch);
+esp_err_t recon_client_channel_hop(bool enable, uint16_t dwell_ms);
+esp_err_t recon_client_sniff(bool start, uint8_t filter);
+esp_err_t recon_client_ble_scan(bool start);
+esp_err_t recon_client_drone(bool start);
+esp_err_t recon_client_list_clear(recon_list_kind_t kind);
+esp_err_t recon_client_stop(void);
+
+/* ---- snapshot accessors for the UI (copy out under the client lock) ------ */
+recon_mode_t recon_client_mode(void);
+bool recon_client_caps(recon_caps_t *out);
+int  recon_client_get_aps(rc_ap_t *out, int max);
+int  recon_client_get_stas(rc_sta_t *out, int max);
+int  recon_client_get_bles(rc_ble_t *out, int max);
+int  recon_client_get_drones(rc_drone_t *out, int max);
+void recon_client_counters(recon_pkt_evt_t *out);
+/* most recent log line from the C6 (NUL-terminated). */
+void recon_client_last_log(char *out, int sz);
+
+#ifdef __cplusplus
+}
+#endif
+#endif /* RECON_CLIENT_H */
