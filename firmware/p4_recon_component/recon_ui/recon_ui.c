@@ -203,7 +203,7 @@ static void draw_radar(void)
     /* alert banner above radar */
     if (n > 0){
         char t[64];
-        snprintf(t,sizeof(t),"\xE2\x9A\xA0 %d DRONE%s DETECTED", n, n==1?"":"S");
+        snprintf(t,sizeof(t),LV_SYMBOL_WARNING " %d DRONE%s DETECTED", n, n==1?"":"S");
         lv_label_set_text(u.drone_alert, t);
         lv_obj_set_style_text_color(u.drone_alert, COL_RED, 0);
     } else {

@@ -5,6 +5,8 @@
 #include "recon_client.h"
 #include <string.h>
 #include <stdio.h>
+#include <sys/stat.h>
+#include <errno.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "esp_timer.h"
@@ -231,6 +233,13 @@ esp_err_t recon_client_init(const recon_client_config_t *cfg)
     memset(&c,0,sizeof(c));
     if (cfg) c.cfg=*cfg;
     if (!c.cfg.capture_dir) c.cfg.capture_dir = "/captures";
+    if (c.cfg.capture_dir) {
+        /* ensure the capture dir exists, else the first fopen() fails and
+         * captures turn off for the session. Ignore "already exists". */
+        if (mkdir(c.cfg.capture_dir, 0777) != 0 && errno != EEXIST)
+            ESP_LOGW(TAG, "mkdir %s failed (errno %d); captures may be off",
+                     c.cfg.capture_dir, errno);
+    }
     c.lock=xSemaphoreCreateMutex();
     if (!c.lock) return ESP_ERR_NO_MEM;
     c.mode=RECON_MODE_NORMAL;

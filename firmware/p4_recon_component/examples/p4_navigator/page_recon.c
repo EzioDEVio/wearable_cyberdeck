@@ -60,11 +60,12 @@ static void build_layer(void)
     lv_obj_set_style_pad_all(s_layer, 0, 0);
     lv_obj_set_style_pad_row(s_layer, 0, 0);
 
-    /* hazard-tape header: [< BACK]   ⚠ RECON */
+    /* hazard-tape header: [< BACK]   ⚠ RECON
+     * (height clears the BTN_H=54 BACK button; ui_hazard() stripes optional). */
     lv_obj_t *hdr = lv_obj_create(s_layer);
     lv_obj_remove_style_all(hdr);
     lv_obj_set_width(hdr, lv_pct(100));
-    lv_obj_set_height(hdr, 40);
+    lv_obj_set_height(hdr, BTN_H + 8);
     lv_obj_set_style_bg_color(hdr, COL_YELLOW, 0);
     lv_obj_set_style_bg_opa(hdr, LV_OPA_COVER, 0);
     lv_obj_set_flex_flow(hdr, LV_FLEX_FLOW_ROW);
@@ -73,7 +74,9 @@ static void build_layer(void)
     lv_obj_set_style_pad_gap(hdr, 10, 0);
 
     ui_btn(hdr, LV_SYMBOL_LEFT " BACK", recon_back_cb, NULL);
-    lv_obj_t *title = ui_label(hdr, FONT_STENCIL_M, COL_BG, "\xE2\x9A\xA0 RECON");
+    /* LV_SYMBOL_WARNING renders in the symbol font; raw U+26A0 is missing in
+     * Montserrat and would show as a tofu box. */
+    lv_obj_t *title = ui_label(hdr, FONT_STENCIL_M, COL_BG, LV_SYMBOL_WARNING " RECON");
     (void)title;
 
     /* body: the deck-agnostic recon page (mode bar + tables + radar) */

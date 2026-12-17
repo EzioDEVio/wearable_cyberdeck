@@ -137,7 +137,7 @@ void recon_ble_p4_start(void)
 {
     ensure_lock();
     if (s.scanning) return;
-    if (!ble_hs_is_enabled()) { ESP_LOGW(TAG, "NimBLE host not up yet"); return; }
+    if (!ble_hs_synced()) { ESP_LOGW(TAG, "NimBLE host not synced yet"); return; }
 
     uint8_t own_addr_type = 0;
     int rc = ble_hs_id_infer_auto(0, &own_addr_type);

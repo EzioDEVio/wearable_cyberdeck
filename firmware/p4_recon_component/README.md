@@ -30,6 +30,17 @@ host, and renders results; nothing transmits in a way that disrupts other device
 The keyboard keeps working in every mode; BLE Scan / Drone Radar add a passive
 scanner to the same NimBLE host.
 
+**Required NimBLE config.** The scanner needs the NimBLE *observer* role, which
+the keyboard-only app leaves off. Add to the app's `sdkconfig.defaults` and
+regenerate `sdkconfig` (delete it or run menuconfig):
+```
+CONFIG_BT_NIMBLE_ROLE_OBSERVER=y
+```
+Without it, `ble_gap_disc()` compiles but returns `BLE_HS_ENOTSUP`, so BLE Scan /
+Drone Radar would find nothing. CENTRAL is **not** needed (we only observe); the
+existing PERIPHERAL/BROADCASTER roles (the keyboard) are unaffected. The scanner
+also guards on `ble_hs_synced()`, so starting it before the host syncs is safe.
+
 ## 1. Add the components
 Copy both folders into the Navigator app's `components/`, and make the shared
 schema resolvable by adding to the app's top-level `CMakeLists.txt`:
@@ -105,8 +116,8 @@ Two integration points in the app:
    ```c
    #include "page_recon.h"
    static void recon_btn_cb(lv_event_t *e){ (void)e; page_recon_open(); }
-   /* inside the tools list: */
-   ui_btn_red(list, "\xE2\x9A\xA0 RECON", recon_btn_cb, NULL);
+   /* inside the tools list (LV_SYMBOL_WARNING renders; raw U+26A0 is tofu): */
+   ui_btn_red(list, LV_SYMBOL_WARNING " RECON", recon_btn_cb, NULL);
    ```
 
 `page_recon_open()` shows a toast instead of opening if the link isn't initialised
