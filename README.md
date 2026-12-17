@@ -35,33 +35,7 @@ Every enclosure part was 3D printed, finished in olive drab spray paint with han
 - Mini solar panel
 - 3D-printed enclosure, olive drab spray paint, and paint markers
 
----
 
-## Build Video & Chapters
-
-> **Title:** I Built a Real-Life Pip-Boy Style Wearable Cyberdeck | ESP32-P4 + Raspberry Pi Zero + LoRa
-
-| Timestamp | Chapter |
-| --- | --- |
-| `0:00` | Intro |
-| `0:05` | 3D Print |
-| `0:23` | Paint |
-| `1:06` | Pi + Display |
-| `1:44` | Solder |
-| `2:11` | Radio Install |
-| `2:39` | Solar |
-| `2:59` | Power Test |
-| `3:44` | ESP32-P4 |
-| `4:25` | Feature Test |
-| `6:36` | Wearable Demo |
-
-### Video Music Credits (YouTube Audio Library)
-- *"Drop"* by Anno Domini Beats
-- *"Crazy"* by Patrick Patrikios
-- *"Dark Tranquility"* by Anno Domini Beats
-- *"World War Outerspace"* by Audio Hertz
-
----
 
 ## 3D Files
 
