@@ -37,7 +37,7 @@ LV_FONT_DECLARE(recon_font_bold);
 
 /* bump this on every UI change so we can see on-device/serial exactly which
  * build is running (catches stale incremental builds / duplicate page copies). */
-#define RECON_UI_BUILD "r5 dronestats"
+#define RECON_UI_BUILD "r6 droneC"
 
 /* deck palette -- matches the Navigator app's ui.h (COL_BG / COL_YELLOW) so the
  * full-screen Recon layer reads as a native page. */
@@ -69,15 +69,14 @@ static struct {
     lv_obj_t *btn[UV_COUNT];
     lv_obj_t *btn_lb[UV_COUNT];
     lv_obj_t *view_normal, *view_wifi, *view_ble, *view_drone, *view_flock;
-    lv_obj_t *ap_table, *ble_table, *drone_list, *drone_alert, *wifi_counts;
+    lv_obj_t *ap_table, *ble_table, *drone_alert, *wifi_counts;
     lv_obj_t *flock_list, *flock_alert;
     lv_obj_t *wifi_v[5];     /* APs / Beacons / Probes / EAPOL / Channel */
     lv_obj_t *ble_v[3];      /* Devices / Named / Strongest */
     lv_obj_t *flock_sv[3];   /* HIGH / MED / LOW count labels */
-    lv_obj_t *stat_val[3];       /* CONTACTS / CLOSEST / SIGNAL value labels */
-    lv_obj_t *drone_sv[6];       /* SCAN STATUS panel value labels */
-    int64_t   drone_t0;          /* ms when Drone scan was entered (uptime base) */
-    int       drone_peak;        /* peak concurrent contacts this session */
+    lv_obj_t *tele_v[8];         /* TELEMETRY panel value labels (Concept C) */
+    lv_obj_t *tele_hdr;          /* TELEMETRY panel header label */
+    int64_t   drone_t0;          /* ms when Drone scan was entered */
     lv_obj_t *radar;
     lv_color_t *radar_buf;       /* live canvas buffer */
     lv_color_t *radar_bg;        /* pre-rendered static scope (memcpy source) */
@@ -141,7 +140,8 @@ static void show_view(int uv)
     if (uv == UV_DRONE) lv_obj_clear_flag(u.view_drone, LV_OBJ_FLAG_HIDDEN);
     if (uv == UV_FLOCK) lv_obj_clear_flag(u.view_flock, LV_OBJ_FLAG_HIDDEN);
 
-    if (uv == UV_NORMAL) {
+    if (uv == UV_NORMAL || uv == UV_DRONE) {
+        /* NORMAL has its own dashboard; DRONE carries its alert line in-view. */
         lv_obj_add_flag(u.banner, LV_OBJ_FLAG_HIDDEN);
     } else if (uv == UV_BLE) {
         /* BLE runs on the P4's NimBLE host; the C6 radio stays in NORMAL. */
@@ -200,8 +200,7 @@ static void mode_btn_cb(lv_event_t *e)
         recon_client_set_mode(RECON_MODE_DRONE_ID);
         recon_client_drone(true);
         recon_client_local_ble(true);
-        u.drone_t0 = esp_timer_get_time()/1000;   /* start uptime clock */
-        u.drone_peak = 0;
+        u.drone_t0 = esp_timer_get_time()/1000;   /* mark scan start */
         break;
     case UV_FLOCK:
         /* Passive Flock detect: C6 sniffs all Wi-Fi (beacons + probes), the P4
@@ -286,16 +285,6 @@ static void radar_render_static(void)
     for (int i=0;i<4;i++){
         t.text=comp[i].s;
         lv_area_t ar={comp[i].x,comp[i].y,comp[i].x+16,comp[i].y+16};
-        lv_draw_label(&layer,&t,&ar);
-    }
-
-    /* range labels up the north axis (0.7k / 1.3k / 2k) */
-    t.color=COL_GREY;
-    static const char *rl[3]={"0.7k","1.3k","2k"};
-    for (int k=1;k<=3;k++){
-        int ry=cy-rmax*k/3;
-        t.text=rl[k-1];
-        lv_area_t ar={cx+3, ry-2, cx+40, ry+14};
         lv_draw_label(&layer,&t,&ar);
     }
 
@@ -532,156 +521,66 @@ static void refresh_ble(void)
     lv_label_set_text(u.ble_v[2],v);
 }
 
-/* one detailed drone card */
-static void add_drone_card(int i, const rc_drone_t *d, bool newest, int64_t now_ms)
+
+/* Concept C TELEMETRY panel: the newest/strongest contact's full Remote-ID
+ * telemetry on the right, recomputed every frame. All values live; "--" (or
+ * "no GPS") where that RID field hasn't been received. */
+static void set_tele(int i, const char *txt)
 {
-    lv_obj_t *card=lv_obj_create(u.drone_list);
-    lv_obj_remove_style_all(card);
-    lv_obj_set_width(card, lv_pct(100));
-    lv_obj_set_height(card, LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_all(card, 5, 0);
-    lv_obj_set_style_pad_row(card, 1, 0);
-    lv_obj_set_style_margin_bottom(card, 4, 0);
-    lv_obj_set_style_radius(card, 4, 0);
-    lv_obj_set_style_bg_color(card, COL_TILE, 0);
-    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(card, newest?2:1, 0);
-    lv_obj_set_style_border_color(card, newest?COL_RED:COL_DGREEN, 0);
-
-    char id[22]; memcpy(id,d->drone.uas_id,21); id[21]=0;
-    if (!id[0]) strcpy(id,"(no id)");
-    char l1[96];
-    snprintf(l1,sizeof(l1),"%s%s  %s  [%s]", newest?LV_SYMBOL_WARNING " ":"",
-             id, ua_type_str(d->drone.ua_type), src_str(d->drone.src));
-    lv_obj_t *t1=lv_label_create(card);
-    lv_label_set_long_mode(t1, LV_LABEL_LONG_DOT);
-    lv_obj_set_width(t1, lv_pct(100));
-    lv_label_set_text(t1,l1);
-    lv_obj_set_style_text_color(t1, newest?COL_RED:COL_YELLOW, 0);
-
-    /* RSSI bar: -100..-30 dBm -> 0..100% */
-    int rssi=d->drone.rssi;
-    int pct=(rssi+100)*100/70; if(pct<0)pct=0; if(pct>100)pct=100;
-    char bar[11]; int filled=pct/10;
-    for(int k=0;k<10;k++) bar[k]=(k<filled)?'|':'.';
-    bar[10]=0;
-
-    char l2[128];
-    int age=(int)((now_ms - d->last_ms)/1000); if(age<0)age=0;
-    if (d->drone.have & 2)
-        snprintf(l2,sizeof(l2),"%s %ddBm  %.4f,%.4f  %dm  %dkm/h  hdg %u  %ds",
-                 bar, rssi, d->drone.uav_lat_1e7/1e7, d->drone.uav_lon_1e7/1e7,
-                 (int)d->drone.uav_alt_m, (int)(d->drone.speed_cms*36/1000),
-                 d->drone.heading_deg, age);
-    else
-        snprintf(l2,sizeof(l2),"%s %ddBm  (no GPS yet)  %ds", bar, rssi, age);
-    lv_obj_t *t2=lv_label_create(card);
-    lv_label_set_long_mode(t2, LV_LABEL_LONG_DOT);
-    lv_obj_set_width(t2, lv_pct(100));
-    lv_label_set_text(t2,l2);
-    lv_obj_set_style_text_color(t2, COL_GREEN, 0);
+    if (!u.tele_v[i]) return;
+    if (strcmp(lv_label_get_text(u.tele_v[i]), txt)) lv_label_set_text(u.tele_v[i], txt);
 }
 
-/* Live stats strip — recomputed every frame (not just on data change) so the
- * DRONES/CLOSEST/SIGNAL tiles stay current. Only re-sets a label when its text
- * actually changes, to avoid needless invalidation. */
-static void update_drone_stats(void)
+static void update_telemetry(void)
 {
+    if (!u.tele_hdr) return;
     rc_drone_t d[RC_DRONE_MAX];
     int n=recon_client_get_drones(d,RC_DRONE_MAX);
-    float best_dist=1e9f; bool have_dist=false; int best_rssi=-127; bool have_rssi=false;
-    for (int i=0;i<n;i++){
-        if (d[i].drone.rssi){ if(d[i].drone.rssi>best_rssi) best_rssi=d[i].drone.rssi; have_rssi=true; }
-        float br,dist;
-        if ((d[i].drone.have & 2) && bearing_dist(d[i].drone.uav_lat_1e7,d[i].drone.uav_lon_1e7,&br,&dist)){
-            if (dist<best_dist) best_dist=dist;
-            have_dist=true;
-        }
+
+    /* pick the newest contact (the one the scope reticles) */
+    int sel=-1; int64_t newest=-1;
+    for (int i=0;i<n;i++) if (d[i].last_ms>newest){ newest=d[i].last_ms; sel=i; }
+
+    char v[40];
+    if (sel<0){
+        lv_label_set_text(u.tele_hdr, LV_SYMBOL_GPS " TELEMETRY  \xC2\xB7  no contact");
+        for (int i=0;i<8;i++) set_tele(i,"--");
+        return;
     }
-    char v[16];
-    snprintf(v,sizeof(v),"%d",n);
-    if (strcmp(lv_label_get_text(u.stat_val[0]),v)) lv_label_set_text(u.stat_val[0], v);
+    recon_drone_evt_t *e=&d[sel].drone;
 
-    if (have_dist){
-        if (best_dist>=1000.0f) snprintf(v,sizeof(v),"%.1fkm",best_dist/1000.0f);
-        else                    snprintf(v,sizeof(v),"%dm",(int)best_dist);
-    } else strcpy(v, u.own_valid?"--":"no GPS");
-    if (strcmp(lv_label_get_text(u.stat_val[1]),v)) lv_label_set_text(u.stat_val[1], v);
+    /* header carries the contact's short ID */
+    char id[22];
+    if (e->uas_id[0]) snprintf(id,sizeof(id),"%.18s",e->uas_id);
+    else { const uint8_t *m=e->mac; snprintf(id,sizeof(id),"%02X:%02X:%02X",m[3],m[4],m[5]); }
+    snprintf(v,sizeof(v),LV_SYMBOL_GPS " TELEMETRY  \xC2\xB7  %s", id);
+    lv_label_set_text(u.tele_hdr, v);
 
-    if (have_rssi) snprintf(v,sizeof(v),"%ddBm",best_rssi); else strcpy(v,"--");
-    if (strcmp(lv_label_get_text(u.stat_val[2]),v)) lv_label_set_text(u.stat_val[2], v);
+    set_tele(0, id);                                   /* UAS ID   */
+    set_tele(1, ua_type_str(e->ua_type));              /* Type     */
+    snprintf(v,sizeof(v),"%s RID", src_str(e->src));   /* Source   */
+    set_tele(2, v);
 
-    /* --- SCAN STATUS panel: all live, no placeholders --- */
-    if (!u.drone_sv[0]) return;
-    int64_t now_ms = esp_timer_get_time()/1000;
+    if (e->have & 2){
+        snprintf(v,sizeof(v),"%d m",(int)e->uav_alt_m);           set_tele(3,v);
+        snprintf(v,sizeof(v),"%d km/h",(int)(e->speed_cms*36/1000)); set_tele(4,v);
+        snprintf(v,sizeof(v),"%u\xC2\xB0",e->heading_deg);         set_tele(5,v);
+    } else { set_tele(3,"--"); set_tele(4,"--"); set_tele(5,"--"); }
 
-    /* per-source contact split + strongest contact's basic-ID */
-    int wifi_n=0, ble_n=0, strongest_i=-1; int strongest_rssi=-127;
-    int64_t newest=-1;
-    for (int i=0;i<n;i++){
-        uint8_t s=d[i].drone.src;
-        if (s==RECON_RID_SRC_BLE_LEGACY || s==RECON_RID_SRC_BLE_LONG) ble_n++; else wifi_n++;
-        if (d[i].drone.rssi && d[i].drone.rssi>strongest_rssi){ strongest_rssi=d[i].drone.rssi; strongest_i=i; }
-        if (d[i].last_ms>newest) newest=d[i].last_ms;
-    }
-    if (n>u.drone_peak) u.drone_peak=n;
+    float br,dist;
+    if ((e->have & 2) && bearing_dist(e->uav_lat_1e7,e->uav_lon_1e7,&br,&dist)){
+        if (dist>=1000.0f) snprintf(v,sizeof(v),"%.1f km",dist/1000.0f);
+        else               snprintf(v,sizeof(v),"%d m",(int)dist);
+        set_tele(6,v);
+    } else set_tele(6, u.own_valid?"--":"no GPS");
 
-    /* uptime mm:ss */
-    if (u.drone_t0){
-        int sec=(int)((now_ms-u.drone_t0)/1000); if(sec<0)sec=0;
-        snprintf(v,sizeof(v),"%d:%02d",sec/60,sec%60);
-    } else strcpy(v,"--");
-    if (strcmp(lv_label_get_text(u.drone_sv[0]),v)) lv_label_set_text(u.drone_sv[0], v);
-
-    snprintf(v,sizeof(v),"%d",wifi_n);
-    if (strcmp(lv_label_get_text(u.drone_sv[1]),v)) lv_label_set_text(u.drone_sv[1], v);
-    snprintf(v,sizeof(v),"%d",ble_n);
-    if (strcmp(lv_label_get_text(u.drone_sv[2]),v)) lv_label_set_text(u.drone_sv[2], v);
-    snprintf(v,sizeof(v),"%d",u.drone_peak);
-    if (strcmp(lv_label_get_text(u.drone_sv[3]),v)) lv_label_set_text(u.drone_sv[3], v);
-
-    /* last contact age */
-    if (newest>=0){
-        int age=(int)((now_ms-newest)/1000); if(age<0)age=0;
-        if (age<1) strcpy(v,"now");
-        else if (age<60) snprintf(v,sizeof(v),"%ds ago",age);
-        else snprintf(v,sizeof(v),"%dm ago",age/60);
-    } else strcpy(v,"none");
-    if (strcmp(lv_label_get_text(u.drone_sv[4]),v)) lv_label_set_text(u.drone_sv[4], v);
-
-    /* strongest contact basic-ID (or its MAC tail if no ID yet) */
-    char idv[20];
-    if (strongest_i>=0){
-        if (d[strongest_i].drone.uas_id[0])
-            snprintf(idv,sizeof(idv),"%.18s",d[strongest_i].drone.uas_id);
-        else {
-            const uint8_t *m=d[strongest_i].drone.mac;
-            snprintf(idv,sizeof(idv),"%02X:%02X:%02X",m[3],m[4],m[5]);
-        }
-    } else strcpy(idv,"--");
-    if (strcmp(lv_label_get_text(u.drone_sv[5]),idv)) lv_label_set_text(u.drone_sv[5], idv);
+    if (e->have & 4){
+        snprintf(v,sizeof(v),"%.4f, %.4f", e->op_lat_1e7/1e7, e->op_lon_1e7/1e7);
+        set_tele(7,v);
+    } else set_tele(7,"--");
 }
 
-static void refresh_drone_list(void)
-{
-    rc_drone_t d[RC_DRONE_MAX];
-    int n=recon_client_get_drones(d,RC_DRONE_MAX);
-    int64_t now_ms=esp_timer_get_time()/1000;
-    int newest_i=-1; int64_t newest=-1;
-    for (int i=0;i<n;i++) if (d[i].last_ms>newest){ newest=d[i].last_ms; newest_i=i; }
-
-    lv_obj_clean(u.drone_list);
-    if (n==0){
-        lv_obj_t *ph=lv_label_create(u.drone_list);
-        lv_label_set_long_mode(ph, LV_LABEL_LONG_WRAP);
-        lv_obj_set_width(ph, lv_pct(100));
-        lv_obj_set_style_text_color(ph, COL_GREY, 0);
-        lv_label_set_text(ph, "No Remote-ID contacts yet.\n\nScanning Wi-Fi (C6) + BLE (P4) for drone broadcasts. Any drone that broadcasts Remote ID shows here with its ID, type, distance, altitude, speed and bearing, and as a live sprite on the scope.");
-    }
-    for (int i=0;i<n;i++) add_drone_card(i,&d[i], i==newest_i, now_ms);
-    update_drone_stats();
-}
+static void refresh_drone_list(void){ update_telemetry(); }
 
 /* ---- Flock detector list ------------------------------------------------ */
 static void refresh_flock(void)
@@ -764,7 +663,7 @@ static void ui_tick(lv_timer_t *t)
         if (u.ping_frame>=0){ if(++u.ping_frame>=PING_FRAMES) u.ping_frame=-1; }
 
         draw_radar();
-        update_drone_stats();        /* keep CONTACTS/CLOSEST/SIGNAL live */
+        update_telemetry();          /* keep the telemetry panel live */
     } else if (u.uv == UV_FLOCK){
         /* flash the alert label while high-confidence Flock devices are present */
         rc_flock_t f[RC_FLOCK_MAX];
@@ -998,21 +897,31 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
     }
 
     /* --- Drone view: radar + stats (left) + card list (right) --- */
+    /* Concept C: alert line on top, then [radar left] + [TELEMETRY right]. */
     u.view_drone=lv_obj_create(u.root);
     lv_obj_remove_style_all(u.view_drone);
     lv_obj_set_width(u.view_drone, lv_pct(100)); lv_obj_set_flex_grow(u.view_drone,1);
-    lv_obj_set_flex_flow(u.view_drone, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_flow(u.view_drone, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(u.view_drone,4,0);
 
-    lv_obj_t *left=lv_obj_create(u.view_drone);
-    lv_obj_remove_style_all(left);
-    lv_obj_set_size(left, RADAR_SZ+8, lv_pct(100));
-    lv_obj_set_flex_flow(left, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(left, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(left,4,0);
-
-    u.drone_alert=lv_label_create(left);
+    /* full-width alert banner (flashes the contact count; set in draw_radar) */
+    u.drone_alert=lv_label_create(u.view_drone);
+    lv_obj_set_width(u.drone_alert, lv_pct(100));
     lv_obj_set_style_text_color(u.drone_alert, COL_GREEN, 0);
     lv_label_set_text(u.drone_alert,"scanning for Remote ID");
+
+    lv_obj_t *dbody=lv_obj_create(u.view_drone);
+    lv_obj_remove_style_all(dbody);
+    lv_obj_set_width(dbody, lv_pct(100)); lv_obj_set_flex_grow(dbody,1);
+    lv_obj_set_flex_flow(dbody, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(dbody,6,0);
+
+    /* left: radar, centered, flex 1 */
+    lv_obj_t *left=lv_obj_create(dbody);
+    lv_obj_remove_style_all(left);
+    lv_obj_set_height(left, lv_pct(100)); lv_obj_set_flex_grow(left,10);  /* ~1.0 */
+    lv_obj_set_flex_flow(left, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(left, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
     u.radar=lv_canvas_create(left);
     u.radar_bytes = (size_t)RADAR_SZ*RADAR_SZ*2;
@@ -1026,72 +935,37 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
         radar_render_static();          /* pre-render the scope once */
     } else ESP_LOGE(TAG,"radar buffer alloc failed");
 
-    lv_obj_t *right=lv_obj_create(u.view_drone);
+    /* right: TELEMETRY panel, flex 1.2 */
+    lv_obj_t *right=lv_obj_create(dbody);
     lv_obj_remove_style_all(right);
-    lv_obj_set_flex_grow(right,1); lv_obj_set_height(right, lv_pct(100));
+    lv_obj_set_flex_grow(right,12); lv_obj_set_height(right, lv_pct(100));  /* ~1.2 */
     lv_obj_set_flex_flow(right, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_left(right,6,0);
-    lv_obj_set_style_pad_row(right,4,0);
+    lv_obj_set_style_bg_color(right, COL_PANEL, 0); lv_obj_set_style_bg_opa(right, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(right,1,0); lv_obj_set_style_border_color(right, COL_DGREEN, 0);
+    lv_obj_set_style_radius(right,4,0); lv_obj_set_style_pad_all(right,0,0);
 
-    /* stats strip at the top of the right column (DRONES / CLOSEST / SIGNAL) --
-     * moved here out of the radar column so it can never clip the scope */
-    lv_obj_t *stats=lv_obj_create(right);
-    lv_obj_remove_style_all(stats);
-    lv_obj_set_width(stats, lv_pct(100)); lv_obj_set_height(stats, LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(stats, LV_FLEX_FLOW_ROW);
-    lv_obj_set_style_pad_gap(stats,4,0);
-    u.stat_val[0]=make_stat_tile(stats,"DRONES");
-    u.stat_val[1]=make_stat_tile(stats,"CLOSEST");
-    u.stat_val[2]=make_stat_tile(stats,"SIGNAL");
+    u.tele_hdr=lv_label_create(right);
+    lv_obj_set_width(u.tele_hdr, lv_pct(100));
+    lv_label_set_long_mode(u.tele_hdr, LV_LABEL_LONG_DOT);
+    lv_label_set_text(u.tele_hdr, LV_SYMBOL_GPS " TELEMETRY");
+    lv_obj_set_style_text_color(u.tele_hdr, COL_BG, 0);
+    lv_obj_set_style_bg_color(u.tele_hdr, COL_CYAN, 0); lv_obj_set_style_bg_opa(u.tele_hdr, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_hor(u.tele_hdr,5,0); lv_obj_set_style_pad_ver(u.tele_hdr,3,0);
 
-    /* SCAN STATUS panel -- live session telemetry, fills the right column so the
-     * tab reads full even with zero contacts. Every row is driven by real data
-     * in update_drone_stats() (no placeholders). */
-    {
-        lv_obj_t *sp=lv_obj_create(right);
-        lv_obj_remove_style_all(sp);
-        lv_obj_set_width(sp, lv_pct(100)); lv_obj_set_height(sp, LV_SIZE_CONTENT);
-        lv_obj_set_flex_flow(sp, LV_FLEX_FLOW_COLUMN);
-        lv_obj_set_style_bg_color(sp, COL_PANEL, 0); lv_obj_set_style_bg_opa(sp, LV_OPA_COVER, 0);
-        lv_obj_set_style_border_width(sp,1,0); lv_obj_set_style_border_color(sp, COL_DGREEN, 0);
-        lv_obj_set_style_radius(sp,4,0); lv_obj_set_style_pad_all(sp,0,0);
-
-        lv_obj_t *sph=lv_label_create(sp);
-        lv_obj_set_width(sph, lv_pct(100));
-        lv_label_set_text(sph, "SCAN STATUS");
-        lv_obj_set_style_text_color(sph, COL_BG, 0);
-        lv_obj_set_style_bg_color(sph, COL_CYAN, 0); lv_obj_set_style_bg_opa(sph, LV_OPA_COVER, 0);
-        lv_obj_set_style_pad_hor(sph,5,0); lv_obj_set_style_pad_ver(sph,2,0);
-
-        lv_obj_t *spb=lv_obj_create(sp);
-        lv_obj_remove_style_all(spb);
-        lv_obj_set_width(spb, lv_pct(100)); lv_obj_set_height(spb, LV_SIZE_CONTENT);
-        lv_obj_set_flex_flow(spb, LV_FLEX_FLOW_COLUMN);
-        lv_obj_set_style_pad_all(spb,5,0); lv_obj_set_style_pad_row(spb,2,0);
-        u.drone_sv[0]=make_kv(spb,"Uptime");
-        u.drone_sv[1]=make_kv(spb,"Wi-Fi RID");
-        u.drone_sv[2]=make_kv(spb,"BLE RID");
-        u.drone_sv[3]=make_kv(spb,"Peak contacts");
-        u.drone_sv[4]=make_kv(spb,"Last contact");
-        u.drone_sv[5]=make_kv(spb,"Strongest ID");
+    lv_obj_t *tb=lv_obj_create(right);
+    lv_obj_remove_style_all(tb);
+    lv_obj_set_width(tb, lv_pct(100)); lv_obj_set_flex_grow(tb,1);
+    lv_obj_set_flex_flow(tb, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_hor(tb,8,0); lv_obj_set_style_pad_ver(tb,6,0);
+    lv_obj_set_style_pad_row(tb,5,0);
+    static const char *tk[8]={"UAS ID","Type","Source","Altitude","Speed","Heading","Distance","Operator"};
+    for (int i=0;i<8;i++){
+        u.tele_v[i]=make_kv(tb, tk[i]);
     }
-
-    /* section header as a tactical bar */
-    lv_obj_t *dh=lv_label_create(right);
-    lv_obj_set_width(dh, lv_pct(100));
-    lv_label_set_text(dh, LV_SYMBOL_GPS " DETECTED DRONES");
-    lv_obj_set_style_text_color(dh, COL_BG, 0);
-    lv_obj_set_style_bg_color(dh, COL_YELLOW, 0);
-    lv_obj_set_style_bg_opa(dh, LV_OPA_COVER, 0);
-    lv_obj_set_style_pad_hor(dh, 4, 0);
-    lv_obj_set_style_pad_ver(dh, 2, 0);
-    lv_obj_set_style_radius(dh, 2, 0);
-    u.drone_list=lv_obj_create(right);
-    lv_obj_remove_style_all(u.drone_list);
-    lv_obj_set_width(u.drone_list, lv_pct(100)); lv_obj_set_flex_grow(u.drone_list,1);
-    lv_obj_set_flex_flow(u.drone_list, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_top(u.drone_list,4,0);
-    lv_obj_set_scroll_dir(u.drone_list, LV_DIR_VER);
+    /* accent colours matching Concept C */
+    lv_obj_set_style_text_color(u.tele_v[0], COL_YELLOW, 0);   /* UAS ID   */
+    lv_obj_set_style_text_color(u.tele_v[2], COL_CYAN, 0);     /* Source   */
+    lv_obj_set_style_text_color(u.tele_v[6], COL_CYAN, 0);     /* Distance */
 
     /* --- Flock detector view: alert header + detection card list --- */
     u.view_flock=lv_obj_create(u.root);
@@ -1145,3 +1019,15 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
     ESP_LOGI(TAG,"recon page created  [UI build: %s, RADAR_SZ=%d]", RECON_UI_BUILD, RADAR_SZ);
     return u.root;
 }
+
+#ifdef RECON_UI_SIM
+/* PC render-harness hook only (never compiled into the deck build): drive the
+ * same view-switch the tab tap would, so a snapshot shows a chosen tab. */
+void recon_ui__sim_select(int uv)
+{
+    if (uv==UV_DRONE){ u.drone_t0 = esp_timer_get_time()/1000; }
+    show_view(uv);
+    u.dirty = true;
+}
+void recon_ui__sim_tick(void){ if (u.timer) ui_tick(u.timer); }
+#endif
