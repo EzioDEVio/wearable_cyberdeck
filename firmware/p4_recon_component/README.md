@@ -26,9 +26,38 @@ host, and renders results; nothing transmits in a way that disrupts other device
 | Wi-Fi Sniff | promiscuous sniff + channel hop | — |
 | BLE Scan | stays NORMAL (Wi-Fi unaffected) | passive scan → device list |
 | Drone Radar | Wi-Fi Remote-ID (beacon/NAN) | BLE Remote-ID (0xFFFA) |
+| Flock | promiscuous sniff all (beacons + probes) | passive BLE scan |
 
-The keyboard keeps working in every mode; BLE Scan / Drone Radar add a passive
-scanner to the same NimBLE host.
+The keyboard keeps working in every mode; BLE Scan / Drone Radar / Flock add a
+passive scanner to the same NimBLE host.
+
+### Drone Radar
+An animated sweeping scope with: a cached static background (range rings +
+compass N/E/S/W + range labels) memcpy'd each frame so only the moving parts
+cost CPU; a comet-trail sweep; a sonar detection ping on every new contact;
+breathing glow-halo blips; a targeting reticle + heading vector on the newest
+contact; and an operator/pilot marker (diamond + dashed tie-line) when the RID
+System message carries the operator location. A live stats strip (CONTACTS /
+CLOSEST / SIGNAL) sits under the scope, and each contact gets a detail card
+(ID, UA type, RID source, RSSI bar, dist/alt/speed/heading, age). Feed the deck
+GPS via `recon_ui_set_own_pos()` for true bearings; without it, contacts are
+placed by RSSI with a dashed "estimated" ring.
+
+### Flock detector (passive ALPR-camera watch)
+`recon_protocol/flock_sig.h` is a header-only signature matcher drawn from the
+open-source community sets (colonelpanichacks/flock-you and forks, DeFlock).
+`recon_client` runs it centrally over the Wi-Fi AP/STA and BLE records it
+already stores, so both C6 Wi-Fi frames and P4 BLE adverts are matched, and
+keeps a Flock list (`recon_client_get_flock()`). Matched on:
+- Wi-Fi: 34 OUIs (Flock's registered `b4:1e:52` → HIGH; community/firmware set →
+  MED) and `Flock-*` SSIDs (HIGH);
+- BLE: names `Penguin-*` / `FS Ext Battery` (HIGH), `DfuTarg` + bare numeric
+  (LOW), and the `0x09C8` (XUNTONG) manufacturer id (MED).
+
+Every hit carries a **confidence** (LOW/MED/HIGH) shown in the UI, because the
+OUI lists are community-maintained and evolve — MED/LOW are hints, not proof.
+Entirely passive: it only recognises frames already received; nothing is
+transmitted, and it never connects to or interferes with any camera.
 
 **Required NimBLE config.** The scanner needs the NimBLE *observer* role, which
 the keyboard-only app leaves off. Add to the app's `sdkconfig.defaults` and
