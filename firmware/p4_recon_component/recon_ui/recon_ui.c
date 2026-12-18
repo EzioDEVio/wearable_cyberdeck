@@ -35,6 +35,10 @@
 /* bold tab font (vendored, generated from Montserrat 700 -- see recon_font_bold.c) */
 LV_FONT_DECLARE(recon_font_bold);
 
+/* bump this on every UI change so we can see on-device/serial exactly which
+ * build is running (catches stale incremental builds / duplicate page copies). */
+#define RECON_UI_BUILD "r3 radar280+bold"
+
 /* deck palette -- matches the Navigator app's ui.h (COL_BG / COL_YELLOW) so the
  * full-screen Recon layer reads as a native page. */
 #define COL_BG      lv_color_hex(0x0B0C09)
@@ -871,6 +875,9 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
         lv_label_set_text(make_kv(sb,"GPS"),         u.own_valid?"fix":"no fix");
         lv_label_set_text(make_kv(sb,"Captures"),    "/sdcard");
         lv_label_set_text(make_kv(sb,"TX"),          "receive-only");
+        lv_obj_t *bld = make_kv(sb,"UI build");
+        lv_label_set_text(bld, RECON_UI_BUILD);
+        lv_obj_set_style_text_color(bld, COL_YELLOW, 0);
 
         lv_obj_t *mb=make_panel(u.view_normal,"MODES",true,1);
         mode_row(mb, RECON_ICON_WIFI,  "WiFi Sniff",  "APs / probes / EAPOL");
@@ -1033,6 +1040,6 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
     u.timer=lv_timer_create(ui_tick, 80, NULL);
     show_view(UV_NORMAL);
     recon_client_get_caps();
-    ESP_LOGI(TAG,"recon page created");
+    ESP_LOGI(TAG,"recon page created  [UI build: %s, RADAR_SZ=%d]", RECON_UI_BUILD, RADAR_SZ);
     return u.root;
 }
