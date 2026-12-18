@@ -1,7 +1,7 @@
 /*******************************************************************************
  * Size: 18 px
  * Bpp: 4
- * Opts: --font mb.woff --size 18 --bpp 4 --format lvgl --lv-include lvgl.h -r 0x20-0x7F --no-compress -o recon_font_bold.c
+ * Opts: --font mb.woff --size 18 --bpp 4 --format lvgl --lv-include lvgl.h -r 0x20-0x7F -r 0xB0 --no-compress -o recon_font_bold.c
  ******************************************************************************/
 
 #ifdef LV_LVGL_H_INCLUDE_SIMPLE
@@ -1014,7 +1014,13 @@ static LV_ATTRIBUTE_LARGE_CONST const uint8_t glyph_bitmap[] = {
     /* U+007E "~" */
     0x0, 0xaf, 0xc2, 0x0, 0xed, 0x8, 0xff, 0xfe,
     0x45, 0xfb, 0xe, 0xf3, 0x7f, 0xff, 0xf5, 0xf,
-    0xb0, 0x4, 0xdf, 0x80
+    0xb0, 0x4, 0xdf, 0x80,
+
+    /* U+00B0 "°" */
+    0x0, 0x1, 0x0, 0x0, 0x2d, 0xff, 0x80, 0xe,
+    0xd6, 0x8f, 0x75, 0xf3, 0x0, 0xbd, 0x5f, 0x20,
+    0xa, 0xd1, 0xfb, 0x35, 0xf8, 0x5, 0xff, 0xfb,
+    0x0, 0x0, 0x42, 0x0
 };
 
 
@@ -1118,7 +1124,8 @@ static const lv_font_fmt_txt_glyph_dsc_t glyph_dsc[] = {
     {.bitmap_index = 5941, .adv_w = 113, .box_w = 7, .box_h = 18, .ofs_x = 0, .ofs_y = -4},
     {.bitmap_index = 6004, .adv_w = 89, .box_w = 4, .box_h = 18, .ofs_x = 1, .ofs_y = -4},
     {.bitmap_index = 6040, .adv_w = 113, .box_w = 7, .box_h = 18, .ofs_x = 0, .ofs_y = -4},
-    {.bitmap_index = 6103, .adv_w = 173, .box_w = 10, .box_h = 4, .ofs_x = 0, .ofs_y = 5}
+    {.bitmap_index = 6103, .adv_w = 173, .box_w = 10, .box_h = 4, .ofs_x = 0, .ofs_y = 5},
+    {.bitmap_index = 6123, .adv_w = 120, .box_w = 7, .box_h = 8, .ofs_x = 0, .ofs_y = 6}
 };
 
 /*---------------------
@@ -1132,6 +1139,10 @@ static const lv_font_fmt_txt_cmap_t cmaps[] =
 {
     {
         .range_start = 32, .range_length = 95, .glyph_id_start = 1,
+        .unicode_list = NULL, .glyph_id_ofs_list = NULL, .list_length = 0, .type = LV_FONT_FMT_TXT_CMAP_FORMAT0_TINY
+    },
+    {
+        .range_start = 176, .range_length = 1, .glyph_id_start = 96,
         .unicode_list = NULL, .glyph_id_ofs_list = NULL, .list_length = 0, .type = LV_FONT_FMT_TXT_CMAP_FORMAT0_TINY
     }
 };
@@ -1157,7 +1168,7 @@ static lv_font_fmt_txt_dsc_t font_dsc = {
     .cmaps = cmaps,
     .kern_dsc = NULL,
     .kern_scale = 0,
-    .cmap_num = 1,
+    .cmap_num = 2,
     .bpp = 4,
     .kern_classes = 0,
     .bitmap_format = 0,

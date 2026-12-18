@@ -37,7 +37,7 @@ LV_FONT_DECLARE(recon_font_bold);
 
 /* bump this on every UI change so we can see on-device/serial exactly which
  * build is running (catches stale incremental builds / duplicate page copies). */
-#define RECON_UI_BUILD "r6 droneC"
+#define RECON_UI_BUILD "r7 radar+demo"
 
 /* deck palette -- matches the Navigator app's ui.h (COL_BG / COL_YELLOW) so the
  * full-screen Recon layer reads as a native page. */
@@ -58,7 +58,7 @@ LV_FONT_DECLARE(recon_font_bold);
 #define COL_TXTOFF  lv_color_hex(0x4f9e7a)
 #define COL_TXTON   lv_color_hex(0xd6ffe9)
 
-#define RADAR_SZ      300
+#define RADAR_SZ      330
 #define RADAR_RANGE_M 2000.0f   /* edge of scope = 2 km */
 #define PING_FRAMES   13        /* sonar ping lifetime (frames, ~1 s @80ms) */
 
@@ -76,6 +76,9 @@ static struct {
     lv_obj_t *flock_sv[3];   /* HIGH / MED / LOW count labels */
     lv_obj_t *tele_v[8];         /* TELEMETRY panel value labels (Concept C) */
     lv_obj_t *tele_hdr;          /* TELEMETRY panel header label */
+    lv_obj_t *scan_v[5];         /* LIVE SCAN rows (fill the panel when idle) */
+    lv_obj_t *demo_btn, *demo_lb;/* DEMO toggle on the Drone tab */
+    bool      demo_on;           /* inject a synthetic moving drone */
     int64_t   drone_t0;          /* ms when Drone scan was entered */
     lv_obj_t *radar;
     lv_color_t *radar_buf;       /* live canvas buffer */
@@ -218,6 +221,23 @@ static void mode_btn_cb(lv_event_t *e)
     show_view(uv);
 }
 
+/* DEMO toggle on the Drone tab: injects a synthetic moving contact so the full
+ * Concept-C look can be seen on-device with no real drone present. */
+static void demo_btn_cb(lv_event_t *e)
+{
+    (void)e;
+    u.demo_on = !u.demo_on;
+    if (u.demo_lb){
+        lv_label_set_text(u.demo_lb, u.demo_on ? "DEMO: ON" : "DEMO");
+        lv_obj_set_style_text_color(u.demo_lb, u.demo_on?COL_BG:COL_YELLOW, 0);
+    }
+    if (u.demo_btn){
+        lv_obj_set_style_bg_color(u.demo_btn, u.demo_on?COL_YELLOW:COL_TABOFF, 0);
+        lv_obj_set_style_bg_opa(u.demo_btn, LV_OPA_COVER, 0);
+    }
+    u.dirty = true;
+}
+
 /* ---- geo ---------------------------------------------------------------- */
 /* equirectangular bearing/distance from own pos to a point (both 1e7 deg). */
 static bool bearing_dist(int32_t lat2,int32_t lon2,float *bearing_deg,float *dist_m)
@@ -250,26 +270,47 @@ static void radar_render_static(void)
 
     /* soft HUD glow: translucent filled discs fading outward so the scope reads
      * as a lit display rather than thin line-art */
-    for (int k=3;k>=1;k--){
+    for (int k=4;k>=1;k--){
         lv_draw_rect_dsc_t g; lv_draw_rect_dsc_init(&g);
         g.bg_color=COL_GREEN; g.radius=LV_RADIUS_CIRCLE;
-        g.bg_opa=(lv_opa_t)(10 + (3-k)*9);     /* brighter toward centre */
-        int rr=rmax*k/3;
+        g.bg_opa=(lv_opa_t)(8 + (4-k)*7);      /* brighter toward centre */
+        int rr=rmax*k/4;
         lv_area_t ga={cx-rr,cy-rr,cx+rr,cy+rr};
         lv_draw_rect(&layer,&g,&ga);
     }
 
-    /* range rings */
-    lv_draw_arc_dsc_t a; lv_draw_arc_dsc_init(&a);
-    a.color=COL_DGREEN; a.width=1; a.center.x=cx; a.center.y=cy;
-    a.start_angle=0; a.end_angle=360;
-    for (int k=1;k<=3;k++){ a.radius=rmax*k/3; lv_draw_arc(&layer,&a); }
+    /* bearing tick ring: short ticks every 10 deg, long + bright every 30 */
+    for (int deg=0; deg<360; deg+=10){
+        int long_tick = (deg%30==0);
+        int inner = rmax - (long_tick?12:6);
+        int x1,y1,x2,y2;
+        polar(cx,cy,(float)deg,(float)inner,&x1,&y1);
+        polar(cx,cy,(float)deg,(float)rmax ,&x2,&y2);
+        lv_draw_line_dsc_t tk; lv_draw_line_dsc_init(&tk);
+        tk.color = long_tick?COL_GREEN:COL_DGREEN; tk.width = long_tick?2:1;
+        tk.p1.x=x1; tk.p1.y=y1; tk.p2.x=x2; tk.p2.y=y2;
+        lv_draw_line(&layer,&tk);
+    }
 
-    /* crosshair */
+    /* range rings (brighter, thicker) */
+    lv_draw_arc_dsc_t a; lv_draw_arc_dsc_init(&a);
+    a.color=COL_DGREEN; a.width=2; a.center.x=cx; a.center.y=cy;
+    a.start_angle=0; a.end_angle=360;
+    for (int k=1;k<=4;k++){ a.radius=rmax*k/4; lv_draw_arc(&layer,&a); }
+    /* outer rim brighter */
+    a.color=COL_GREEN; a.width=2; a.radius=rmax; lv_draw_arc(&layer,&a);
+
+    /* crosshair + diagonal guides */
     lv_draw_line_dsc_t l; lv_draw_line_dsc_init(&l);
     l.color=COL_DGREEN; l.width=1;
     l.p1.x=cx-rmax; l.p1.y=cy; l.p2.x=cx+rmax; l.p2.y=cy; lv_draw_line(&layer,&l);
     l.p1.x=cx; l.p1.y=cy-rmax; l.p2.x=cx; l.p2.y=cy+rmax; lv_draw_line(&layer,&l);
+    for (int deg=45; deg<360; deg+=90){
+        int x2,y2; polar(cx,cy,(float)deg,(float)rmax,&x2,&y2);
+        lv_draw_line_dsc_t dl; lv_draw_line_dsc_init(&dl);
+        dl.color=COL_DGREEN; dl.width=1; dl.opa=LV_OPA_40;
+        dl.p1.x=cx; dl.p1.y=cy; dl.p2.x=x2; dl.p2.y=y2; lv_draw_line(&layer,&dl);
+    }
 
     const lv_font_t *font = lv_obj_get_style_text_font(u.root, LV_PART_MAIN);
 
@@ -277,14 +318,24 @@ static void radar_render_static(void)
     lv_draw_label_dsc_t t; lv_draw_label_dsc_init(&t);
     t.font=font; t.color=COL_GREEN;
     struct { const char *s; int x,y; } comp[4] = {
-        {"N", cx-4,      2},
-        {"S", cx-4,      RADAR_SZ-18},
-        {"E", RADAR_SZ-14, cy-9},
-        {"W", 3,         cy-9},
+        {"N", cx-5,      3},
+        {"S", cx-5,      RADAR_SZ-20},
+        {"E", RADAR_SZ-16, cy-9},
+        {"W", 4,         cy-9},
     };
     for (int i=0;i<4;i++){
         t.text=comp[i].s;
-        lv_area_t ar={comp[i].x,comp[i].y,comp[i].x+16,comp[i].y+16};
+        lv_area_t ar={comp[i].x,comp[i].y,comp[i].x+18,comp[i].y+18};
+        lv_draw_label(&layer,&t,&ar);
+    }
+
+    /* range labels up the north axis (0.5k / 1k / 1.5k / 2k) */
+    t.color=COL_GREY;
+    static const char *rl[4]={"0.5k","1k","1.5k","2k"};
+    for (int k=1;k<=4;k++){
+        int ry=cy-rmax*k/4;
+        t.text=rl[k-1];
+        lv_area_t ar={cx+4, ry-1, cx+46, ry+15};
         lv_draw_label(&layer,&t,&ar);
     }
 
@@ -320,6 +371,45 @@ static void draw_drone_sprite(lv_layer_t *L,int px,int py,lv_color_t col,bool al
     }
 }
 
+/* Build a synthetic Remote-ID contact for DEMO mode: a rotorcraft on a slow
+ * orbit around the deck, so the full Concept-C look can be seen with no real
+ * drone present. Clearly a demo (fixed DEMO id). */
+static void make_demo_drone(rc_drone_t *o)
+{
+    memset(o,0,sizeof(*o));
+    recon_drone_evt_t *e=&o->drone;
+    e->src = RECON_RID_SRC_WIFI_BEACON;
+    uint8_t mac[6]={0xDE,0x11,0x0D,0x00,0x00,0x01}; memcpy(e->mac,mac,6);
+    strcpy(e->uas_id,"DEMO-UAV-001");
+    e->id_type=1; e->ua_type=2;                 /* Rotorcraft */
+    float ph = u.frame*0.03f;                   /* slow orbit */
+    e->rssi = (int8_t)(-55 + (int)(10*sinf(ph)));
+    e->uav_alt_m = 90 + (int)(30*sinf(ph*0.7f));
+    e->height_m  = e->uav_alt_m - 5;
+    e->speed_cms = 900 + (int)(300*(0.5f+0.5f*sinf(ph*1.3f)));
+    e->heading_deg = (uint16_t)(((int)(ph*57.3f))%360);
+    /* orbit ~0.6 km around own pos (if we have one) else fabricate coords */
+    double base_lat = u.own_valid ? u.own_lat/1e7 : 37.4300;
+    double base_lon = u.own_valid ? u.own_lon/1e7 : -122.0850;
+    double r_deg = 0.0055;                        /* ~0.6 km */
+    e->uav_lat_1e7=(int32_t)((base_lat + r_deg*cosf(ph))*1e7);
+    e->uav_lon_1e7=(int32_t)((base_lon + r_deg*sinf(ph))*1e7);
+    e->op_lat_1e7=(int32_t)(base_lat*1e7);
+    e->op_lon_1e7=(int32_t)(base_lon*1e7);
+    e->have = 1|2|4;
+    o->last_ms = esp_timer_get_time()/1000;
+    o->used = true;
+}
+
+/* Drones the Drone view should show: real contacts from the client, plus the
+ * synthetic one when DEMO is on. */
+static int get_drones_ui(rc_drone_t *out, int max)
+{
+    int n = recon_client_get_drones(out, max);
+    if (u.demo_on && n < max) make_demo_drone(&out[n++]);
+    return n;
+}
+
 /* ---- live radar frame --------------------------------------------------- */
 static void draw_radar(void)
 {
@@ -333,30 +423,56 @@ static void draw_radar(void)
 
     lv_layer_t layer; lv_canvas_init_layer(u.radar, &layer);
 
-    /* sonar detection ping: expanding ring from centre */
+    /* ambient scan pulse: a ring expands from the centre on a steady cycle, even
+     * with no contacts, so the scope always reads as "live". */
+    {
+        int period=28;                        /* ~2.2 s @80ms */
+        float ap=(float)(u.frame % period)/(float)period;   /* 0..1 */
+        lv_draw_arc_dsc_t pa; lv_draw_arc_dsc_init(&pa);
+        pa.color=COL_GREEN; pa.width=2; pa.center.x=cx; pa.center.y=cy;
+        pa.radius=(int)(ap*rmax); pa.start_angle=0; pa.end_angle=360;
+        pa.opa=(lv_opa_t)(LV_OPA_50*(1.0f-ap));
+        if (pa.radius>2) lv_draw_arc(&layer,&pa);
+    }
+
+    /* sonar detection ping on a new contact (brighter, cyan) */
     if (u.ping_frame >= 0){
         float ph = (float)u.ping_frame/(float)PING_FRAMES;   /* 0..1 */
         lv_draw_arc_dsc_t pa; lv_draw_arc_dsc_init(&pa);
-        pa.color=COL_CYAN; pa.width=2; pa.center.x=cx; pa.center.y=cy;
+        pa.color=COL_CYAN; pa.width=3; pa.center.x=cx; pa.center.y=cy;
         pa.radius=(int)(ph*rmax); pa.start_angle=0; pa.end_angle=360;
         pa.opa=(lv_opa_t)(LV_OPA_COVER*(1.0f-ph));
         if (pa.radius>2) lv_draw_arc(&layer,&pa);
     }
 
-    /* sweep line + fading trail (finer steps for a smooth comet tail) */
-    for (int tdeg=0; tdeg<=48; tdeg+=6){
+    /* sweep: a bold leading edge with a long fading comet trail */
+    for (int tdeg=0; tdeg<=70; tdeg+=5){
         int ang=(u.sweep_deg - tdeg + 360)%360;
         lv_draw_line_dsc_t sl; lv_draw_line_dsc_init(&sl);
-        sl.color=COL_GREEN; sl.width=(tdeg==0)?2:1;
-        sl.opa=(lv_opa_t)(LV_OPA_COVER - tdeg*5);
+        sl.color=COL_GREEN; sl.width=(tdeg==0)?3:(tdeg<=10?2:1);
+        int o=(int)(LV_OPA_COVER - tdeg*3.4f); if(o<0)o=0;
+        sl.opa=(lv_opa_t)o;
         int ex,ey; polar(cx,cy,(float)ang,(float)rmax,&ex,&ey);
         sl.p1.x=cx; sl.p1.y=cy; sl.p2.x=ex; sl.p2.y=ey;
         lv_draw_line(&layer,&sl);
     }
+    /* bright dot riding the sweep tip */
+    {
+        int ex,ey; polar(cx,cy,(float)u.sweep_deg,(float)rmax,&ex,&ey);
+        lv_draw_rect_dsc_t td; lv_draw_rect_dsc_init(&td);
+        td.bg_color=COL_CYAN; td.bg_opa=LV_OPA_COVER; td.radius=LV_RADIUS_CIRCLE;
+        lv_area_t ta={ex-3,ey-3,ex+3,ey+3}; lv_draw_rect(&layer,&td,&ta);
+    }
+    /* centre hub */
+    {
+        lv_draw_rect_dsc_t hd; lv_draw_rect_dsc_init(&hd);
+        hd.bg_color=COL_GREEN; hd.bg_opa=LV_OPA_COVER; hd.radius=LV_RADIUS_CIRCLE;
+        lv_area_t ha={cx-3,cy-3,cx+3,cy+3}; lv_draw_rect(&layer,&hd,&ha);
+    }
 
     /* drones */
     rc_drone_t dr[RC_DRONE_MAX];
-    int n = recon_client_get_drones(dr, RC_DRONE_MAX);
+    int n = get_drones_ui(dr, RC_DRONE_MAX);
     int64_t newest=-1; int newest_i=-1;
     for (int i=0;i<n;i++) if (dr[i].last_ms>newest){ newest=dr[i].last_ms; newest_i=i; }
 
@@ -531,15 +647,47 @@ static void set_tele(int i, const char *txt)
     if (strcmp(lv_label_get_text(u.tele_v[i]), txt)) lv_label_set_text(u.tele_v[i], txt);
 }
 
+/* LIVE SCAN rows at the bottom of the panel: always populated so the panel never
+ * looks empty, contact or not. */
+static void update_scan_rows(int n, int64_t newest_ms)
+{
+    if (!u.scan_v[0]) return;
+    char v[24];
+    int64_t now=esp_timer_get_time()/1000;
+
+    if (u.drone_t0){ int s=(int)((now-u.drone_t0)/1000); if(s<0)s=0;
+        snprintf(v,sizeof(v),"%d:%02d",s/60,s%60); } else strcpy(v,"--");
+    if (strcmp(lv_label_get_text(u.scan_v[0]),v)) lv_label_set_text(u.scan_v[0],v);
+
+    recon_pkt_evt_t c; recon_client_counters(&c);
+    snprintf(v,sizeof(v),"%lu",(unsigned long)(c.beacons+c.probes));
+    if (strcmp(lv_label_get_text(u.scan_v[1]),v)) lv_label_set_text(u.scan_v[1],v);
+
+    rc_ble_t b[RC_BLE_MAX]; int bn=recon_client_get_bles(b,RC_BLE_MAX);
+    snprintf(v,sizeof(v),"%d",bn);
+    if (strcmp(lv_label_get_text(u.scan_v[2]),v)) lv_label_set_text(u.scan_v[2],v);
+
+    if (c.channel) snprintf(v,sizeof(v),"%u",c.channel); else strcpy(v,"hop");
+    if (strcmp(lv_label_get_text(u.scan_v[3]),v)) lv_label_set_text(u.scan_v[3],v);
+
+    if (newest_ms>=0){ int a=(int)((now-newest_ms)/1000); if(a<0)a=0;
+        if(a<1) strcpy(v,"now"); else if(a<60) snprintf(v,sizeof(v),"%ds ago",a);
+        else snprintf(v,sizeof(v),"%dm ago",a/60);
+    } else strcpy(v, u.demo_on?"--":"none");
+    if (strcmp(lv_label_get_text(u.scan_v[4]),v)) lv_label_set_text(u.scan_v[4],v);
+}
+
 static void update_telemetry(void)
 {
     if (!u.tele_hdr) return;
     rc_drone_t d[RC_DRONE_MAX];
-    int n=recon_client_get_drones(d,RC_DRONE_MAX);
+    int n=get_drones_ui(d,RC_DRONE_MAX);
 
     /* pick the newest contact (the one the scope reticles) */
     int sel=-1; int64_t newest=-1;
     for (int i=0;i<n;i++) if (d[i].last_ms>newest){ newest=d[i].last_ms; sel=i; }
+
+    update_scan_rows(n, newest);
 
     char v[40];
     if (sel<0){
@@ -657,7 +805,7 @@ static void ui_tick(lv_timer_t *t)
 
         /* trigger a sonar ping when a new/updated newest contact appears */
         rc_drone_t dr[RC_DRONE_MAX];
-        int n=recon_client_get_drones(dr,RC_DRONE_MAX);
+        int n=get_drones_ui(dr,RC_DRONE_MAX);
         int64_t newest=-1; for(int i=0;i<n;i++) if(dr[i].last_ms>newest) newest=dr[i].last_ms;
         if (n>0 && newest!=u.ping_src_ms){ u.ping_src_ms=newest; u.ping_frame=0; }
         if (u.ping_frame>=0){ if(++u.ping_frame>=PING_FRAMES) u.ping_frame=-1; }
@@ -904,11 +1052,29 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
     lv_obj_set_flex_flow(u.view_drone, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(u.view_drone,4,0);
 
-    /* full-width alert banner (flashes the contact count; set in draw_radar) */
-    u.drone_alert=lv_label_create(u.view_drone);
-    lv_obj_set_width(u.drone_alert, lv_pct(100));
+    /* alert row: flashing count/scan line (left) + DEMO toggle (right) */
+    lv_obj_t *arow=lv_obj_create(u.view_drone);
+    lv_obj_remove_style_all(arow);
+    lv_obj_set_width(arow, lv_pct(100)); lv_obj_set_height(arow, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(arow, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(arow, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+    u.drone_alert=lv_label_create(arow);
+    lv_obj_set_flex_grow(u.drone_alert,1);
     lv_obj_set_style_text_color(u.drone_alert, COL_GREEN, 0);
     lv_label_set_text(u.drone_alert,"scanning for Remote ID");
+
+    u.demo_btn=lv_btn_create(arow);
+    lv_obj_set_height(u.demo_btn, 26); lv_obj_set_style_pad_hor(u.demo_btn,10,0);
+    lv_obj_set_style_bg_color(u.demo_btn, COL_TABOFF, 0);
+    lv_obj_set_style_bg_opa(u.demo_btn, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(u.demo_btn,1,0); lv_obj_set_style_border_color(u.demo_btn,COL_YELLOW,0);
+    lv_obj_set_style_radius(u.demo_btn,3,0); lv_obj_set_style_shadow_width(u.demo_btn,0,0);
+    lv_obj_add_event_cb(u.demo_btn, demo_btn_cb, LV_EVENT_CLICKED, NULL);
+    u.demo_lb=lv_label_create(u.demo_btn);
+    lv_label_set_text(u.demo_lb,"DEMO");
+    lv_obj_set_style_text_color(u.demo_lb, COL_YELLOW, 0);
+    lv_obj_center(u.demo_lb);
 
     lv_obj_t *dbody=lv_obj_create(u.view_drone);
     lv_obj_remove_style_all(dbody);
@@ -956,16 +1122,35 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
     lv_obj_remove_style_all(tb);
     lv_obj_set_width(tb, lv_pct(100)); lv_obj_set_flex_grow(tb,1);
     lv_obj_set_flex_flow(tb, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_hor(tb,8,0); lv_obj_set_style_pad_ver(tb,6,0);
-    lv_obj_set_style_pad_row(tb,5,0);
+    lv_obj_set_style_pad_hor(tb,8,0); lv_obj_set_style_pad_ver(tb,4,0);
+    lv_obj_set_style_pad_row(tb,2,0);
     static const char *tk[8]={"UAS ID","Type","Source","Altitude","Speed","Heading","Distance","Operator"};
     for (int i=0;i<8;i++){
         u.tele_v[i]=make_kv(tb, tk[i]);
+        lv_obj_set_style_text_font(u.tele_v[i], &recon_font_bold, 0);  /* larger value font */
     }
     /* accent colours matching Concept C */
     lv_obj_set_style_text_color(u.tele_v[0], COL_YELLOW, 0);   /* UAS ID   */
     lv_obj_set_style_text_color(u.tele_v[2], COL_CYAN, 0);     /* Source   */
     lv_obj_set_style_text_color(u.tele_v[6], COL_CYAN, 0);     /* Distance */
+
+    /* LIVE SCAN subsection -- always-populated session stats so the panel never
+     * reads empty, contact or not */
+    lv_obj_t *sh=lv_label_create(right);
+    lv_obj_set_width(sh, lv_pct(100));
+    lv_label_set_text(sh, "LIVE SCAN");
+    lv_obj_set_style_text_color(sh, COL_BG, 0);
+    lv_obj_set_style_bg_color(sh, COL_DGREEN, 0); lv_obj_set_style_bg_opa(sh, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_hor(sh,5,0); lv_obj_set_style_pad_ver(sh,2,0);
+
+    lv_obj_t *sbb=lv_obj_create(right);
+    lv_obj_remove_style_all(sbb);
+    lv_obj_set_width(sbb, lv_pct(100)); lv_obj_set_height(sbb, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(sbb, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_hor(sbb,8,0); lv_obj_set_style_pad_ver(sbb,4,0);
+    lv_obj_set_style_pad_row(sbb,2,0);
+    static const char *sk[5]={"Uptime","Frames seen","BLE seen","Channel","Last contact"};
+    for (int i=0;i<5;i++) u.scan_v[i]=make_kv(sbb, sk[i]);
 
     /* --- Flock detector view: alert header + detection card list --- */
     u.view_flock=lv_obj_create(u.root);
