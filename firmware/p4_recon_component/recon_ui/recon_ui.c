@@ -37,7 +37,7 @@ LV_FONT_DECLARE(recon_font_bold);
 
 /* bump this on every UI change so we can see on-device/serial exactly which
  * build is running (catches stale incremental builds / duplicate page copies). */
-#define RECON_UI_BUILD "r4 droneHUD+bold4"
+#define RECON_UI_BUILD "r5 dronestats"
 
 /* deck palette -- matches the Navigator app's ui.h (COL_BG / COL_YELLOW) so the
  * full-screen Recon layer reads as a native page. */
@@ -75,6 +75,9 @@ static struct {
     lv_obj_t *ble_v[3];      /* Devices / Named / Strongest */
     lv_obj_t *flock_sv[3];   /* HIGH / MED / LOW count labels */
     lv_obj_t *stat_val[3];       /* CONTACTS / CLOSEST / SIGNAL value labels */
+    lv_obj_t *drone_sv[6];       /* SCAN STATUS panel value labels */
+    int64_t   drone_t0;          /* ms when Drone scan was entered (uptime base) */
+    int       drone_peak;        /* peak concurrent contacts this session */
     lv_obj_t *radar;
     lv_color_t *radar_buf;       /* live canvas buffer */
     lv_color_t *radar_bg;        /* pre-rendered static scope (memcpy source) */
@@ -197,6 +200,8 @@ static void mode_btn_cb(lv_event_t *e)
         recon_client_set_mode(RECON_MODE_DRONE_ID);
         recon_client_drone(true);
         recon_client_local_ble(true);
+        u.drone_t0 = esp_timer_get_time()/1000;   /* start uptime clock */
+        u.drone_peak = 0;
         break;
     case UV_FLOCK:
         /* Passive Flock detect: C6 sniffs all Wi-Fi (beacons + probes), the P4
@@ -606,6 +611,56 @@ static void update_drone_stats(void)
 
     if (have_rssi) snprintf(v,sizeof(v),"%ddBm",best_rssi); else strcpy(v,"--");
     if (strcmp(lv_label_get_text(u.stat_val[2]),v)) lv_label_set_text(u.stat_val[2], v);
+
+    /* --- SCAN STATUS panel: all live, no placeholders --- */
+    if (!u.drone_sv[0]) return;
+    int64_t now_ms = esp_timer_get_time()/1000;
+
+    /* per-source contact split + strongest contact's basic-ID */
+    int wifi_n=0, ble_n=0, strongest_i=-1; int strongest_rssi=-127;
+    int64_t newest=-1;
+    for (int i=0;i<n;i++){
+        uint8_t s=d[i].drone.src;
+        if (s==RECON_RID_SRC_BLE_LEGACY || s==RECON_RID_SRC_BLE_LONG) ble_n++; else wifi_n++;
+        if (d[i].drone.rssi && d[i].drone.rssi>strongest_rssi){ strongest_rssi=d[i].drone.rssi; strongest_i=i; }
+        if (d[i].last_ms>newest) newest=d[i].last_ms;
+    }
+    if (n>u.drone_peak) u.drone_peak=n;
+
+    /* uptime mm:ss */
+    if (u.drone_t0){
+        int sec=(int)((now_ms-u.drone_t0)/1000); if(sec<0)sec=0;
+        snprintf(v,sizeof(v),"%d:%02d",sec/60,sec%60);
+    } else strcpy(v,"--");
+    if (strcmp(lv_label_get_text(u.drone_sv[0]),v)) lv_label_set_text(u.drone_sv[0], v);
+
+    snprintf(v,sizeof(v),"%d",wifi_n);
+    if (strcmp(lv_label_get_text(u.drone_sv[1]),v)) lv_label_set_text(u.drone_sv[1], v);
+    snprintf(v,sizeof(v),"%d",ble_n);
+    if (strcmp(lv_label_get_text(u.drone_sv[2]),v)) lv_label_set_text(u.drone_sv[2], v);
+    snprintf(v,sizeof(v),"%d",u.drone_peak);
+    if (strcmp(lv_label_get_text(u.drone_sv[3]),v)) lv_label_set_text(u.drone_sv[3], v);
+
+    /* last contact age */
+    if (newest>=0){
+        int age=(int)((now_ms-newest)/1000); if(age<0)age=0;
+        if (age<1) strcpy(v,"now");
+        else if (age<60) snprintf(v,sizeof(v),"%ds ago",age);
+        else snprintf(v,sizeof(v),"%dm ago",age/60);
+    } else strcpy(v,"none");
+    if (strcmp(lv_label_get_text(u.drone_sv[4]),v)) lv_label_set_text(u.drone_sv[4], v);
+
+    /* strongest contact basic-ID (or its MAC tail if no ID yet) */
+    char idv[20];
+    if (strongest_i>=0){
+        if (d[strongest_i].drone.uas_id[0])
+            snprintf(idv,sizeof(idv),"%.18s",d[strongest_i].drone.uas_id);
+        else {
+            const uint8_t *m=d[strongest_i].drone.mac;
+            snprintf(idv,sizeof(idv),"%02X:%02X:%02X",m[3],m[4],m[5]);
+        }
+    } else strcpy(idv,"--");
+    if (strcmp(lv_label_get_text(u.drone_sv[5]),idv)) lv_label_set_text(u.drone_sv[5], idv);
 }
 
 static void refresh_drone_list(void)
@@ -988,6 +1043,38 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
     u.stat_val[0]=make_stat_tile(stats,"DRONES");
     u.stat_val[1]=make_stat_tile(stats,"CLOSEST");
     u.stat_val[2]=make_stat_tile(stats,"SIGNAL");
+
+    /* SCAN STATUS panel -- live session telemetry, fills the right column so the
+     * tab reads full even with zero contacts. Every row is driven by real data
+     * in update_drone_stats() (no placeholders). */
+    {
+        lv_obj_t *sp=lv_obj_create(right);
+        lv_obj_remove_style_all(sp);
+        lv_obj_set_width(sp, lv_pct(100)); lv_obj_set_height(sp, LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(sp, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_style_bg_color(sp, COL_PANEL, 0); lv_obj_set_style_bg_opa(sp, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(sp,1,0); lv_obj_set_style_border_color(sp, COL_DGREEN, 0);
+        lv_obj_set_style_radius(sp,4,0); lv_obj_set_style_pad_all(sp,0,0);
+
+        lv_obj_t *sph=lv_label_create(sp);
+        lv_obj_set_width(sph, lv_pct(100));
+        lv_label_set_text(sph, "SCAN STATUS");
+        lv_obj_set_style_text_color(sph, COL_BG, 0);
+        lv_obj_set_style_bg_color(sph, COL_CYAN, 0); lv_obj_set_style_bg_opa(sph, LV_OPA_COVER, 0);
+        lv_obj_set_style_pad_hor(sph,5,0); lv_obj_set_style_pad_ver(sph,2,0);
+
+        lv_obj_t *spb=lv_obj_create(sp);
+        lv_obj_remove_style_all(spb);
+        lv_obj_set_width(spb, lv_pct(100)); lv_obj_set_height(spb, LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(spb, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_style_pad_all(spb,5,0); lv_obj_set_style_pad_row(spb,2,0);
+        u.drone_sv[0]=make_kv(spb,"Uptime");
+        u.drone_sv[1]=make_kv(spb,"Wi-Fi RID");
+        u.drone_sv[2]=make_kv(spb,"BLE RID");
+        u.drone_sv[3]=make_kv(spb,"Peak contacts");
+        u.drone_sv[4]=make_kv(spb,"Last contact");
+        u.drone_sv[5]=make_kv(spb,"Strongest ID");
+    }
 
     /* section header as a tactical bar */
     lv_obj_t *dh=lv_label_create(right);
