@@ -463,7 +463,8 @@ static void add_drone_card(int i, const rc_drone_t *d, bool newest, int64_t now_
     int rssi=d->drone.rssi;
     int pct=(rssi+100)*100/70; if(pct<0)pct=0; if(pct>100)pct=100;
     char bar[11]; int filled=pct/10;
-    for(int k=0;k<10;k++) bar[k]=(k<filled)?'|':'.'; bar[10]=0;
+    for(int k=0;k<10;k++) bar[k]=(k<filled)?'|':'.';
+    bar[10]=0;
 
     char l2[128];
     int age=(int)((now_ms - d->last_ms)/1000); if(age<0)age=0;
@@ -501,7 +502,8 @@ static void refresh_drone_list(void)
         if (d[i].drone.rssi){ if(d[i].drone.rssi>best_rssi) best_rssi=d[i].drone.rssi; have_rssi=true; }
         float br,dist;
         if ((d[i].drone.have & 2) && bearing_dist(d[i].drone.uav_lat_1e7,d[i].drone.uav_lon_1e7,&br,&dist)){
-            if (dist<best_dist) best_dist=dist; have_dist=true;
+            if (dist<best_dist) best_dist=dist;
+            have_dist=true;
         }
     }
     if (have_dist){
@@ -558,7 +560,9 @@ static void refresh_flock(void)
         /* proximity from RSSI (no GPS for fixed cameras) */
         const char *prox = f[i].rssi>=-55?"VERY CLOSE": f[i].rssi>=-70?"CLOSE": f[i].rssi>=-85?"NEARBY":"FAR";
         int pct=(f[i].rssi+100)*100/70; if(pct<0)pct=0; if(pct>100)pct=100;
-        char bar[11]; int fill=pct/10; for(int k=0;k<10;k++) bar[k]=(k<fill)?'|':'.'; bar[10]=0;
+        char bar[11]; int fill=pct/10;
+        for(int k=0;k<10;k++) bar[k]=(k<fill)?'|':'.';
+        bar[10]=0;
         int age=(int)((now_ms-f[i].last_ms)/1000); if(age<0)age=0;
         char l2[96];
         snprintf(l2,sizeof(l2),"%s %ddBm  %s  conf %s  x%d  %ds",
