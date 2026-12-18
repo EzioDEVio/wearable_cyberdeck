@@ -1,5 +1,5 @@
 /*
- * recon_ui.c  —  P4 "Recon" LVGL 9 page with an animated drone radar.
+ * recon_ui.c  --  P4 "Recon" LVGL 9 page with an animated drone radar.
  *
  * All LVGL work happens on the LVGL task (the refresh timer). The recon_client
  * runs on its own task and only sets a dirty flag via recon_ui_mark_dirty().
@@ -18,7 +18,7 @@
  *   - a live stats strip (CONTACTS / CLOSEST / SIGNAL) and a flashing alert;
  *   - detailed per-drone cards (ID, UA type, source, RSSI bar, dist, alt, spd,
  *     heading, age).
- * Everything is receive/decode-only — nothing is transmitted.
+ * Everything is receive/decode-only -- nothing is transmitted.
  */
 #include "recon_ui.h"
 #include "recon_client.h"
@@ -31,7 +31,7 @@
 
 #define TAG "recon.ui"
 
-/* deck palette — matches the Navigator app's ui.h (COL_BG / COL_YELLOW) so the
+/* deck palette -- matches the Navigator app's ui.h (COL_BG / COL_YELLOW) so the
  * full-screen Recon layer reads as a native page. */
 #define COL_BG      lv_color_hex(0x0B0C09)
 #define COL_GREEN   lv_color_hex(0x27d07a)
@@ -42,7 +42,7 @@
 #define COL_GREY    lv_color_hex(0x606060)
 #define COL_TILE    lv_color_hex(0x121510)
 
-#define RADAR_SZ      220
+#define RADAR_SZ      200
 #define RADAR_RANGE_M 2000.0f   /* edge of scope = 2 km */
 #define PING_FRAMES   13        /* sonar ping lifetime (frames, ~1 s @80ms) */
 
@@ -368,8 +368,12 @@ static void draw_radar(void)
         }
     }
     lv_canvas_finish_layer(u.radar, &layer);
+    /* We paint by memcpy'ing the cached scope into the buffer (not fill_bg,
+     * which used to invalidate for us), so tell LVGL to repaint the widget --
+     * without this the canvas shows a frozen first frame (no animation). */
+    lv_obj_invalidate(u.radar);
 
-    /* alert banner above radar — flashes red while contacts are present */
+    /* alert banner above radar -- flashes red while contacts are present */
     if (n > 0){
         char t[64];
         snprintf(t,sizeof(t),LV_SYMBOL_WARNING " %d DRONE%s DETECTED", n, n==1?"":"S");
@@ -482,6 +486,36 @@ static void add_drone_card(int i, const rc_drone_t *d, bool newest, int64_t now_
     lv_obj_set_style_text_color(t2, COL_GREEN, 0);
 }
 
+/* Live stats strip — recomputed every frame (not just on data change) so the
+ * DRONES/CLOSEST/SIGNAL tiles stay current. Only re-sets a label when its text
+ * actually changes, to avoid needless invalidation. */
+static void update_drone_stats(void)
+{
+    rc_drone_t d[RC_DRONE_MAX];
+    int n=recon_client_get_drones(d,RC_DRONE_MAX);
+    float best_dist=1e9f; bool have_dist=false; int best_rssi=-127; bool have_rssi=false;
+    for (int i=0;i<n;i++){
+        if (d[i].drone.rssi){ if(d[i].drone.rssi>best_rssi) best_rssi=d[i].drone.rssi; have_rssi=true; }
+        float br,dist;
+        if ((d[i].drone.have & 2) && bearing_dist(d[i].drone.uav_lat_1e7,d[i].drone.uav_lon_1e7,&br,&dist)){
+            if (dist<best_dist) best_dist=dist;
+            have_dist=true;
+        }
+    }
+    char v[16];
+    snprintf(v,sizeof(v),"%d",n);
+    if (strcmp(lv_label_get_text(u.stat_val[0]),v)) lv_label_set_text(u.stat_val[0], v);
+
+    if (have_dist){
+        if (best_dist>=1000.0f) snprintf(v,sizeof(v),"%.1fkm",best_dist/1000.0f);
+        else                    snprintf(v,sizeof(v),"%dm",(int)best_dist);
+    } else strcpy(v, u.own_valid?"--":"no GPS");
+    if (strcmp(lv_label_get_text(u.stat_val[1]),v)) lv_label_set_text(u.stat_val[1], v);
+
+    if (have_rssi) snprintf(v,sizeof(v),"%ddBm",best_rssi); else strcpy(v,"--");
+    if (strcmp(lv_label_get_text(u.stat_val[2]),v)) lv_label_set_text(u.stat_val[2], v);
+}
+
 static void refresh_drone_list(void)
 {
     rc_drone_t d[RC_DRONE_MAX];
@@ -492,28 +526,7 @@ static void refresh_drone_list(void)
 
     lv_obj_clean(u.drone_list);
     for (int i=0;i<n;i++) add_drone_card(i,&d[i], i==newest_i, now_ms);
-
-    /* stats strip */
-    char v[16];
-    snprintf(v,sizeof(v),"%d",n); lv_label_set_text(u.stat_val[0], v);
-
-    float best_dist=1e9f; bool have_dist=false; int best_rssi=-127; bool have_rssi=false;
-    for (int i=0;i<n;i++){
-        if (d[i].drone.rssi){ if(d[i].drone.rssi>best_rssi) best_rssi=d[i].drone.rssi; have_rssi=true; }
-        float br,dist;
-        if ((d[i].drone.have & 2) && bearing_dist(d[i].drone.uav_lat_1e7,d[i].drone.uav_lon_1e7,&br,&dist)){
-            if (dist<best_dist) best_dist=dist;
-            have_dist=true;
-        }
-    }
-    if (have_dist){
-        if (best_dist>=1000.0f) snprintf(v,sizeof(v),"%.1fkm",best_dist/1000.0f);
-        else                    snprintf(v,sizeof(v),"%dm",(int)best_dist);
-    } else strcpy(v, u.own_valid?"—":"no GPS");
-    lv_label_set_text(u.stat_val[1], v);
-
-    if (have_rssi) snprintf(v,sizeof(v),"%ddBm",best_rssi); else strcpy(v,"—");
-    lv_label_set_text(u.stat_val[2], v);
+    update_drone_stats();
 }
 
 /* ---- Flock detector list ------------------------------------------------ */
@@ -532,7 +545,7 @@ static void refresh_flock(void)
         lv_label_set_text(u.flock_alert, t);
         lv_obj_set_style_text_color(u.flock_alert, high?COL_RED:COL_YELLOW, 0);
     } else {
-        lv_label_set_text(u.flock_alert, "no Flock signatures — area clear");
+        lv_label_set_text(u.flock_alert, "no Flock signatures -- area clear");
         lv_obj_set_style_text_color(u.flock_alert, COL_GREEN, 0);
     }
 
@@ -591,6 +604,7 @@ static void ui_tick(lv_timer_t *t)
         if (u.ping_frame>=0){ if(++u.ping_frame>=PING_FRAMES) u.ping_frame=-1; }
 
         draw_radar();
+        update_drone_stats();        /* keep CONTACTS/CLOSEST/SIGNAL live */
     } else if (u.uv == UV_FLOCK){
         /* flash the alert label while high-confidence Flock devices are present */
         rc_flock_t f[RC_FLOCK_MAX];
@@ -632,11 +646,14 @@ static lv_obj_t *make_stat_tile(lv_obj_t *parent, const char *caption)
     lv_obj_set_style_radius(tile,3,0);
     lv_obj_set_style_bg_color(tile, COL_TILE, 0);
     lv_obj_set_style_bg_opa(tile, LV_OPA_COVER, 0);
+    /* tactical accent: thin green frame + brighter top edge */
+    lv_obj_set_style_border_width(tile,1,0);
+    lv_obj_set_style_border_color(tile, COL_DGREEN, 0);
     lv_obj_t *cap=lv_label_create(tile);
     lv_label_set_text(cap,caption);
     lv_obj_set_style_text_color(cap, COL_GREY, 0);
     lv_obj_t *val=lv_label_create(tile);
-    lv_label_set_text(val,"—");
+    lv_label_set_text(val,"--");
     lv_obj_set_style_text_color(val, COL_YELLOW, 0);
     return val;
 }
@@ -729,7 +746,7 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
     lv_obj_set_width(stats, lv_pct(100)); lv_obj_set_height(stats, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(stats, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_gap(stats,4,0);
-    u.stat_val[0]=make_stat_tile(stats,"CONTACTS");
+    u.stat_val[0]=make_stat_tile(stats,"DRONES");
     u.stat_val[1]=make_stat_tile(stats,"CLOSEST");
     u.stat_val[2]=make_stat_tile(stats,"SIGNAL");
 
@@ -738,9 +755,16 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
     lv_obj_set_flex_grow(right,1); lv_obj_set_height(right, lv_pct(100));
     lv_obj_set_flex_flow(right, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_left(right,6,0);
+    /* section header as a tactical bar */
     lv_obj_t *dh=lv_label_create(right);
-    lv_obj_set_style_text_color(dh, COL_YELLOW, 0);
-    lv_label_set_text(dh,"DETECTED DRONES");
+    lv_obj_set_width(dh, lv_pct(100));
+    lv_label_set_text(dh, LV_SYMBOL_GPS " DETECTED DRONES");
+    lv_obj_set_style_text_color(dh, COL_BG, 0);
+    lv_obj_set_style_bg_color(dh, COL_YELLOW, 0);
+    lv_obj_set_style_bg_opa(dh, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_hor(dh, 4, 0);
+    lv_obj_set_style_pad_ver(dh, 2, 0);
+    lv_obj_set_style_radius(dh, 2, 0);
     u.drone_list=lv_obj_create(right);
     lv_obj_remove_style_all(u.drone_list);
     lv_obj_set_width(u.drone_list, lv_pct(100)); lv_obj_set_flex_grow(u.drone_list,1);
@@ -758,14 +782,14 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
     lv_label_set_long_mode(u.flock_alert, LV_LABEL_LONG_DOT);
     lv_obj_set_width(u.flock_alert, lv_pct(100));
     lv_obj_set_style_text_color(u.flock_alert, COL_GREEN, 0);
-    lv_label_set_text(u.flock_alert,"no Flock signatures — area clear");
+    lv_label_set_text(u.flock_alert,"no Flock signatures -- area clear");
     lv_obj_t *fhint=lv_label_create(u.view_flock);
     lv_label_set_long_mode(fhint, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(fhint, lv_pct(100));
     lv_obj_set_style_text_color(fhint, COL_GREY, 0);
     lv_label_set_text(fhint,"Passive ALPR-camera watch. Matches Wi-Fi + BLE signatures "
                             "(Flock OUIs, Flock-* SSIDs, Penguin-*/FS Ext Battery names). "
-                            "Community lists — treat MED/LOW as hints, not proof.");
+                            "Community lists -- treat MED/LOW as hints, not proof.");
     u.flock_list=lv_obj_create(u.view_flock);
     lv_obj_remove_style_all(u.flock_list);
     lv_obj_set_width(u.flock_list, lv_pct(100)); lv_obj_set_flex_grow(u.flock_list,1);

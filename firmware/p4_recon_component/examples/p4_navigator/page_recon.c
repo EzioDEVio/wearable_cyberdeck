@@ -58,6 +58,14 @@ void page_recon_link_init(void)
 static void c6_update_cb(lv_event_t *e)
 {
     (void)e;
+    /* If the C6 already answers recon caps it is already running our firmware,
+     * so don't re-flash — a re-flash restarts the P4 (the flasher host-restarts
+     * after staging), which looked like a crash. Only flash a stock C6. */
+    recon_caps_t caps;
+    if (recon_client_caps(&caps)) {
+        ui_toast("C6 already up to date");
+        return;
+    }
     if (recon_c6flash_start_task())
         ui_toast("C6 update started - watch the serial log");
     else
