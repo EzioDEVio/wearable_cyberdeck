@@ -52,26 +52,6 @@ void page_recon_link_init(void)
 #endif
 }
 
-/* One-tap C6 firmware update. Spawns a background task (probe -> flash -> log);
- * watch the serial monitor (tag "recon.c6flash") for progress. Self-gates on the
- * safe probe and aborts without writing if the C6 has no spare slot. */
-static void c6_update_cb(lv_event_t *e)
-{
-    (void)e;
-    /* If the C6 already answers recon caps it is already running our firmware,
-     * so don't re-flash — a re-flash restarts the P4 (the flasher host-restarts
-     * after staging), which looked like a crash. Only flash a stock C6. */
-    recon_caps_t caps;
-    if (recon_client_caps(&caps)) {
-        ui_toast("C6 already up to date");
-        return;
-    }
-    if (recon_c6flash_start_task())
-        ui_toast("C6 update started - watch the serial log");
-    else
-        ui_toast(recon_c6flash_busy() ? "C6 update already running"
-                                      : "C6 update could not start");
-}
 
 /* Back: leave recon mode (C6 returns to NORMAL Wi-Fi), then hide the layer. */
 static void recon_back_cb(lv_event_t *e)
@@ -108,25 +88,15 @@ static void build_layer(void)
     lv_obj_t *title = ui_label(hdr, FONT_STENCIL_M, COL_BG, LV_SYMBOL_WARNING " RECON");
     (void)title;
 
-    /* body: the deck-agnostic recon page (mode bar + tables + radar) */
+    /* body: the deck-agnostic recon page (mode bar + tables + radar). It gets the
+     * full height now — the C6 is flashed via the on-boot auto-updater
+     * (page_recon_link_init), so there's no on-screen "UPDATE C6 FW" button to
+     * clutter the page or collide with the drone stats. */
     lv_obj_t *body = lv_obj_create(s_layer);
     lv_obj_remove_style_all(body);
     lv_obj_set_width(body, lv_pct(100));
     lv_obj_set_flex_grow(body, 1);
     recon_ui_create(body);
-
-    /* footer: one-tap C6 firmware update (Phase 2). Only meaningful when the app
-     * was built with the recon_c6flash component (embedded C6 image). */
-    lv_obj_t *foot = lv_obj_create(s_layer);
-    lv_obj_remove_style_all(foot);
-    lv_obj_set_width(foot, lv_pct(100));
-    lv_obj_set_height(foot, BTN_H + 8);
-    lv_obj_set_flex_flow(foot, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(foot, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_hor(foot, 8, 0);
-    lv_obj_set_style_pad_gap(foot, 10, 0);
-    ui_btn_red(foot, LV_SYMBOL_DOWNLOAD " UPDATE C6 FW", c6_update_cb, NULL);
-    ui_label(foot, FONT_TINY, COL_DIM, "probe + write C6 spare slot; stock kept");
 }
 
 /* Called by the RECON button on the TOOLS tab. */
