@@ -32,6 +32,9 @@
 
 #define TAG "recon.ui"
 
+/* bold tab font (vendored, generated from Montserrat 700 -- see recon_font_bold.c) */
+LV_FONT_DECLARE(recon_font_bold);
+
 /* deck palette -- matches the Navigator app's ui.h (COL_BG / COL_YELLOW) so the
  * full-screen Recon layer reads as a native page. */
 #define COL_BG      lv_color_hex(0x0B0C09)
@@ -51,7 +54,7 @@
 #define COL_TXTOFF  lv_color_hex(0x4f9e7a)
 #define COL_TXTON   lv_color_hex(0xd6ffe9)
 
-#define RADAR_SZ      200
+#define RADAR_SZ      280
 #define RADAR_RANGE_M 2000.0f   /* edge of scope = 2 km */
 #define PING_FRAMES   13        /* sonar ping lifetime (frames, ~1 s @80ms) */
 
@@ -166,6 +169,7 @@ static void show_view(int uv)
         if (u.btn_lb[i])
             lv_obj_set_style_text_color(u.btn_lb[i], on?COL_TXTON:COL_TXTOFF, 0);
     }
+    u.dirty = true;   /* repopulate the view we just switched to (tables/lists/placeholder) */
 }
 
 static void mode_btn_cb(lv_event_t *e)
@@ -598,6 +602,13 @@ static void refresh_drone_list(void)
     for (int i=0;i<n;i++) if (d[i].last_ms>newest){ newest=d[i].last_ms; newest_i=i; }
 
     lv_obj_clean(u.drone_list);
+    if (n==0){
+        lv_obj_t *ph=lv_label_create(u.drone_list);
+        lv_label_set_long_mode(ph, LV_LABEL_LONG_WRAP);
+        lv_obj_set_width(ph, lv_pct(100));
+        lv_obj_set_style_text_color(ph, COL_GREY, 0);
+        lv_label_set_text(ph, "No Remote-ID contacts yet.\n\nScanning Wi-Fi (C6) + BLE (P4) for drone broadcasts. Any drone that broadcasts Remote ID shows here with its ID, type, distance, altitude, speed and bearing, and as a live sprite on the scope.");
+    }
     for (int i=0;i<n;i++) add_drone_card(i,&d[i], i==newest_i, now_ms);
     update_drone_stats();
 }
@@ -833,6 +844,7 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
         lv_obj_add_event_cb(u.btn[i], mode_btn_cb, LV_EVENT_CLICKED, (void*)(intptr_t)i);
         lv_obj_t *lb=lv_label_create(u.btn[i]);
         lv_label_set_text(lb, names[i]);
+        lv_obj_set_style_text_font(lb, &recon_font_bold, 0);   /* bold */
         lv_obj_set_style_text_color(lb, COL_TXTOFF, 0);
         lv_obj_center(lb);
         u.btn_lb[i]=lb;
@@ -877,6 +889,10 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
         lv_obj_t *lp=make_panel(u.view_wifi,"ACCESS POINTS",false,3);
         u.wifi_counts=NULL;   /* panel title carries the count instead */
         u.ap_table=make_table(lp,4);
+        lv_table_set_col_width(u.ap_table,0,186);  /* SSID */
+        lv_table_set_col_width(u.ap_table,1,52);   /* CH   */
+        lv_table_set_col_width(u.ap_table,2,66);   /* RSSI */
+        lv_table_set_col_width(u.ap_table,3,92);   /* ENC  */
         lv_obj_t *rp=make_panel(u.view_wifi,"TRAFFIC",true,2);
         recon_icon_create(rp, RECON_ICON_WIFI, 30);
         u.wifi_v[0]=make_kv(rp,"APs");
@@ -993,7 +1009,9 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
     lv_obj_remove_style_all(fstats);
     lv_obj_set_width(fstats, lv_pct(100)); lv_obj_set_height(fstats, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(fstats, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(fstats, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
     lv_obj_set_style_pad_gap(fstats,4,0);
+    lv_obj_set_style_margin_bottom(fstats,2,0);
     u.flock_sv[0]=make_stat_tile(fstats,"HIGH");
     u.flock_sv[1]=make_stat_tile(fstats,"MED");
     u.flock_sv[2]=make_stat_tile(fstats,"LOW");
