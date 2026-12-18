@@ -3,6 +3,7 @@
  * writer. Link-agnostic (SDIO on board, UART on bench).
  */
 #include "recon_client.h"
+#include "flock_sig.h"
 #include <string.h>
 #include <stdio.h>
 #include <sys/stat.h>
@@ -26,6 +27,7 @@ static struct {
     rc_sta_t   stas[RC_STA_MAX];
     rc_ble_t   bles[RC_BLE_MAX];
     rc_drone_t drones[RC_DRONE_MAX];
+    rc_flock_t flock[RC_FLOCK_MAX];
     /* capture file */
     FILE *cap_fp;
     /* frame parser */
@@ -69,36 +71,71 @@ esp_err_t recon_client_channel_hop(bool enable, uint16_t dwell_ms)
     return send(RECON_MSG_CHANNEL_HOP, &p, sizeof(p));
 }
 
+/* ---- Flock detector (passive signature match, additive) ----------------- */
+static void upsert_flock(const uint8_t mac[6], int8_t rssi, uint8_t band,
+                         flock_conf_t conf, const char *reason)
+{
+    int freei=-1, oldest=0; int64_t oldms=INT64_MAX;
+    for (int i=0;i<RC_FLOCK_MAX;i++){
+        if (c.flock[i].used && !memcmp(c.flock[i].mac,mac,6)){
+            c.flock[i].rssi=rssi; c.flock[i].last_ms=now_ms(); c.flock[i].hits++;
+            if ((uint8_t)conf > c.flock[i].conf){ c.flock[i].conf=conf;
+                strncpy(c.flock[i].reason,reason,sizeof(c.flock[i].reason)-1); }
+            return;
+        }
+        if (!c.flock[i].used && freei<0) freei=i;
+        if (c.flock[i].used && c.flock[i].last_ms<oldms){ oldms=c.flock[i].last_ms; oldest=i; }
+    }
+    if (freei<0) freei=oldest;             /* evict the stalest when full */
+    memcpy(c.flock[freei].mac,mac,6);
+    c.flock[freei].rssi=rssi; c.flock[freei].band=band; c.flock[freei].conf=conf;
+    c.flock[freei].hits=1; c.flock[freei].last_ms=now_ms(); c.flock[freei].used=true;
+    strncpy(c.flock[freei].reason,reason,sizeof(c.flock[freei].reason)-1);
+    c.flock[freei].reason[sizeof(c.flock[freei].reason)-1]=0;
+}
+
 /* ---- list upserts ------------------------------------------------------- */
 static void upsert_ap(const recon_ap_evt_t *e)
 {
     int freei=-1;
     for (int i=0;i<RC_AP_MAX;i++){
-        if (c.aps[i].used && !memcmp(c.aps[i].ap.bssid,e->bssid,6)){ c.aps[i].ap=*e; c.aps[i].last_ms=now_ms(); return; }
+        if (c.aps[i].used && !memcmp(c.aps[i].ap.bssid,e->bssid,6)){ c.aps[i].ap=*e; c.aps[i].last_ms=now_ms(); goto flockchk; }
         if (!c.aps[i].used && freei<0) freei=i;
     }
     if (freei<0) freei=0; /* overwrite slot 0 if full */
     c.aps[freei].used=true; c.aps[freei].ap=*e; c.aps[freei].last_ms=now_ms();
+flockchk:;
+    char rsn[28];
+    flock_conf_t cf = flock_wifi_match(e->bssid, e->ssid, e->ssid_len, rsn, sizeof(rsn));
+    if (cf) upsert_flock(e->bssid, e->rssi, 0, cf, rsn);
 }
 static void upsert_sta(const recon_sta_evt_t *e)
 {
     int freei=-1;
     for (int i=0;i<RC_STA_MAX;i++){
-        if (c.stas[i].used && !memcmp(c.stas[i].sta.mac,e->mac,6)){ c.stas[i].sta=*e; c.stas[i].last_ms=now_ms(); return; }
+        if (c.stas[i].used && !memcmp(c.stas[i].sta.mac,e->mac,6)){ c.stas[i].sta=*e; c.stas[i].last_ms=now_ms(); goto flockchk; }
         if (!c.stas[i].used && freei<0) freei=i;
     }
     if (freei<0) freei=0;
     c.stas[freei].used=true; c.stas[freei].sta=*e; c.stas[freei].last_ms=now_ms();
+flockchk:;
+    char rsn[28];
+    flock_conf_t cf = flock_wifi_match(e->mac, NULL, 0, rsn, sizeof(rsn));
+    if (cf) upsert_flock(e->mac, e->rssi, 0, cf, rsn);
 }
 static void upsert_ble(const recon_bledev_evt_t *e)
 {
     int freei=-1;
     for (int i=0;i<RC_BLE_MAX;i++){
-        if (c.bles[i].used && !memcmp(c.bles[i].ble.addr,e->addr,6)){ c.bles[i].ble=*e; c.bles[i].last_ms=now_ms(); return; }
+        if (c.bles[i].used && !memcmp(c.bles[i].ble.addr,e->addr,6)){ c.bles[i].ble=*e; c.bles[i].last_ms=now_ms(); goto flockchk; }
         if (!c.bles[i].used && freei<0) freei=i;
     }
     if (freei<0) freei=0;
     c.bles[freei].used=true; c.bles[freei].ble=*e; c.bles[freei].last_ms=now_ms();
+flockchk:;
+    char rsn[28];
+    flock_conf_t cf = flock_ble_match(e->addr, e->name, e->name_len, 0, rsn, sizeof(rsn));
+    if (cf) upsert_flock(e->addr, e->rssi, 1, cf, rsn);
 }
 static void upsert_drone(const recon_drone_evt_t *e)
 {
@@ -227,6 +264,19 @@ int recon_client_get_aps(rc_ap_t *out,int outmax){ COPY_LIST(c.aps,RC_AP_MAX,ap,
 int recon_client_get_stas(rc_sta_t *out,int outmax){ COPY_LIST(c.stas,RC_STA_MAX,sta,out); }
 int recon_client_get_bles(rc_ble_t *out,int outmax){ COPY_LIST(c.bles,RC_BLE_MAX,ble,out); }
 int recon_client_get_drones(rc_drone_t *out,int outmax){ COPY_LIST(c.drones,RC_DRONE_MAX,drone,out); }
+
+int recon_client_get_flock(rc_flock_t *out,int outmax)
+{
+    int n=0; xSemaphoreTake(c.lock,portMAX_DELAY);
+    for(int i=0;i<RC_FLOCK_MAX && n<outmax;i++) if(c.flock[i].used) out[n++]=c.flock[i];
+    xSemaphoreGive(c.lock); return n;
+}
+void recon_client_flock_clear(void)
+{
+    xSemaphoreTake(c.lock,portMAX_DELAY);
+    memset(c.flock,0,sizeof(c.flock));
+    xSemaphoreGive(c.lock);
+}
 
 esp_err_t recon_client_init(const recon_client_config_t *cfg)
 {

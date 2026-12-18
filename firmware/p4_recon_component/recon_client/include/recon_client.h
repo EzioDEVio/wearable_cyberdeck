@@ -33,6 +33,19 @@ typedef struct { recon_sta_evt_t sta;   int64_t last_ms; bool used; } rc_sta_t;
 typedef struct { recon_bledev_evt_t ble;int64_t last_ms; bool used; } rc_ble_t;
 typedef struct { recon_drone_evt_t drone;int64_t last_ms;bool used; } rc_drone_t;
 
+/* A detected Flock Safety ALPR / accessory (passive signature match). */
+#define RC_FLOCK_MAX 24
+typedef struct {
+    uint8_t  mac[6];
+    int8_t   rssi;
+    uint8_t  band;        /* 0 = Wi-Fi, 1 = BLE */
+    uint8_t  conf;        /* flock_conf_t: 1 LOW / 2 MED / 3 HIGH */
+    char     reason[28];  /* short human reason, e.g. "SSID Flock-1234" */
+    int      hits;        /* times re-seen */
+    int64_t  last_ms;
+    bool     used;
+} rc_flock_t;
+
 /* byte writer to the C6 link (SDIO on board, UART on bench). Return 0 on ok. */
 typedef int (*rc_link_write_fn)(const uint8_t *buf, uint32_t len);
 
@@ -82,6 +95,10 @@ int  recon_client_get_aps(rc_ap_t *out, int max);
 int  recon_client_get_stas(rc_sta_t *out, int max);
 int  recon_client_get_bles(rc_ble_t *out, int max);
 int  recon_client_get_drones(rc_drone_t *out, int max);
+/* Detected Flock ALPR cameras/accessories (passive signature matches over the
+ * Wi-Fi and BLE records already collected). Returns count copied. */
+int  recon_client_get_flock(rc_flock_t *out, int max);
+void recon_client_flock_clear(void);
 void recon_client_counters(recon_pkt_evt_t *out);
 /* most recent log line from the C6 (NUL-terminated). */
 void recon_client_last_log(char *out, int sz);

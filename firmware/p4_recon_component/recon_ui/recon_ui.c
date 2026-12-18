@@ -46,11 +46,14 @@
 #define RADAR_RANGE_M 2000.0f   /* edge of scope = 2 km */
 #define PING_FRAMES   13        /* sonar ping lifetime (frames, ~1 s @80ms) */
 
+enum { UV_NORMAL=0, UV_WIFI, UV_BLE, UV_DRONE, UV_FLOCK, UV_COUNT };
+
 static struct {
     lv_obj_t *root, *banner;
-    lv_obj_t *btn[4];
-    lv_obj_t *view_wifi, *view_ble, *view_drone;
+    lv_obj_t *btn[UV_COUNT];
+    lv_obj_t *view_wifi, *view_ble, *view_drone, *view_flock;
     lv_obj_t *ap_table, *ble_table, *drone_list, *drone_alert, *wifi_counts;
+    lv_obj_t *flock_list, *flock_alert;
     lv_obj_t *stat_val[3];       /* CONTACTS / CLOSEST / SIGNAL value labels */
     lv_obj_t *radar;
     lv_color_t *radar_buf;       /* live canvas buffer */
@@ -64,7 +67,7 @@ static struct {
     int        last_drone_count;
     int64_t    ping_src_ms;      /* last_ms of the contact we last pinged for */
     int        ping_frame;       /* 0..PING_FRAMES-1 while active, else -1 */
-    recon_mode_t view_mode;
+    int        uv;               /* current UI view (UV_*) */
 } u;
 
 /* ---- helpers ------------------------------------------------------------ */
@@ -101,50 +104,63 @@ void recon_ui_set_own_pos(int32_t lat,int32_t lon,bool v){ u.own_lat=lat; u.own_
 void recon_ui_mark_dirty(void){ u.dirty = true; }
 
 /* ---- view switching ----------------------------------------------------- */
-static void show_view(recon_mode_t m)
+static void show_view(int uv)
 {
-    u.view_mode = m;
+    u.uv = uv;
     lv_obj_add_flag(u.view_wifi,  LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(u.view_ble,   LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(u.view_drone, LV_OBJ_FLAG_HIDDEN);
-    if (m == RECON_MODE_WIFI_SNIFF) lv_obj_clear_flag(u.view_wifi,  LV_OBJ_FLAG_HIDDEN);
-    if (m == RECON_MODE_BLE_SCAN)   lv_obj_clear_flag(u.view_ble,   LV_OBJ_FLAG_HIDDEN);
-    if (m == RECON_MODE_DRONE_ID)   lv_obj_clear_flag(u.view_drone, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(u.view_flock, LV_OBJ_FLAG_HIDDEN);
+    if (uv == UV_WIFI)  lv_obj_clear_flag(u.view_wifi,  LV_OBJ_FLAG_HIDDEN);
+    if (uv == UV_BLE)   lv_obj_clear_flag(u.view_ble,   LV_OBJ_FLAG_HIDDEN);
+    if (uv == UV_DRONE) lv_obj_clear_flag(u.view_drone, LV_OBJ_FLAG_HIDDEN);
+    if (uv == UV_FLOCK) lv_obj_clear_flag(u.view_flock, LV_OBJ_FLAG_HIDDEN);
 
-    if (m == RECON_MODE_NORMAL) {
+    if (uv == UV_NORMAL) {
         lv_obj_add_flag(u.banner, LV_OBJ_FLAG_HIDDEN);
-    } else if (m == RECON_MODE_BLE_SCAN) {
+    } else if (uv == UV_BLE) {
         /* BLE runs on the P4's NimBLE host; the C6 radio stays in NORMAL. */
         lv_label_set_text(u.banner, "BLE SCANNING ON P4  \xE2\x80\xA2  Wi-Fi unaffected  \xE2\x80\xA2  keyboard still active");
+        lv_obj_clear_flag(u.banner, LV_OBJ_FLAG_HIDDEN);
+    } else if (uv == UV_FLOCK) {
+        lv_label_set_text(u.banner, "FLOCK DETECTOR  \xE2\x80\xA2  passive Wi-Fi + BLE signature scan  \xE2\x80\xA2  nothing transmitted");
         lv_obj_clear_flag(u.banner, LV_OBJ_FLAG_HIDDEN);
     } else {
         lv_label_set_text(u.banner, "RADIO IN RECON MODE  \xE2\x80\xA2  normal Wi-Fi suspended  \xE2\x80\xA2  GPS & LoRa live");
         lv_obj_clear_flag(u.banner, LV_OBJ_FLAG_HIDDEN);
     }
-    for (int i=0;i<4;i++)
-        lv_obj_set_style_bg_color(u.btn[i], (i==(int)m)?COL_GREEN:COL_DGREEN, 0);
+    for (int i=0;i<UV_COUNT;i++)
+        lv_obj_set_style_bg_color(u.btn[i], (i==uv)?COL_GREEN:COL_DGREEN, 0);
 }
 
 static void mode_btn_cb(lv_event_t *e)
 {
-    recon_mode_t m = (recon_mode_t)(intptr_t)lv_event_get_user_data(e);
+    int uv = (int)(intptr_t)lv_event_get_user_data(e);
     /* clear any prior local-BLE scan; re-armed below for the modes that use it */
     recon_client_local_ble(false);
-    switch (m) {
-    case RECON_MODE_WIFI_SNIFF:
-        recon_client_set_mode(m);
+    switch (uv) {
+    case UV_WIFI:
+        recon_client_set_mode(RECON_MODE_WIFI_SNIFF);
         recon_client_channel_hop(true, 300);
         recon_client_sniff(true, RECON_SNIFF_ALL);
         break;
-    case RECON_MODE_BLE_SCAN:
+    case UV_BLE:
         /* BLE lives on the P4; keep the C6 radio in NORMAL (Wi-Fi unaffected). */
         recon_client_set_mode(RECON_MODE_NORMAL);
         recon_client_local_ble(true);
         break;
-    case RECON_MODE_DRONE_ID:
+    case UV_DRONE:
         /* C6 decodes Wi-Fi Remote ID; the P4 decodes BLE Remote ID. */
-        recon_client_set_mode(m);
+        recon_client_set_mode(RECON_MODE_DRONE_ID);
         recon_client_drone(true);
+        recon_client_local_ble(true);
+        break;
+    case UV_FLOCK:
+        /* Passive Flock detect: C6 sniffs all Wi-Fi (beacons + probes), the P4
+         * scans BLE. recon_client matches both against the Flock signatures. */
+        recon_client_set_mode(RECON_MODE_WIFI_SNIFF);
+        recon_client_channel_hop(true, 300);
+        recon_client_sniff(true, RECON_SNIFF_ALL);
         recon_client_local_ble(true);
         break;
     default: /* NORMAL */
@@ -152,7 +168,7 @@ static void mode_btn_cb(lv_event_t *e)
         recon_client_stop();
         break;
     }
-    show_view(m);
+    show_view(uv);
 }
 
 /* ---- geo ---------------------------------------------------------------- */
@@ -498,12 +514,69 @@ static void refresh_drone_list(void)
     lv_label_set_text(u.stat_val[2], v);
 }
 
+/* ---- Flock detector list ------------------------------------------------ */
+static void refresh_flock(void)
+{
+    rc_flock_t f[RC_FLOCK_MAX];
+    int n=recon_client_get_flock(f,RC_FLOCK_MAX);
+    int64_t now_ms=esp_timer_get_time()/1000;
+    lv_obj_clean(u.flock_list);
+
+    int high=0; for(int i=0;i<n;i++) if(f[i].conf>=3) high++;
+    if (n>0){
+        char t[64];
+        snprintf(t,sizeof(t),LV_SYMBOL_WARNING " %d FLOCK DEVICE%s  (%d high-confidence)",
+                 n, n==1?"":"S", high);
+        lv_label_set_text(u.flock_alert, t);
+        lv_obj_set_style_text_color(u.flock_alert, high?COL_RED:COL_YELLOW, 0);
+    } else {
+        lv_label_set_text(u.flock_alert, "no Flock signatures — area clear");
+        lv_obj_set_style_text_color(u.flock_alert, COL_GREEN, 0);
+    }
+
+    for (int i=0;i<n;i++){
+        lv_obj_t *card=lv_obj_create(u.flock_list);
+        lv_obj_remove_style_all(card);
+        lv_obj_set_width(card, lv_pct(100)); lv_obj_set_height(card, LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_style_pad_all(card,5,0); lv_obj_set_style_pad_row(card,1,0);
+        lv_obj_set_style_margin_bottom(card,4,0); lv_obj_set_style_radius(card,4,0);
+        lv_obj_set_style_bg_color(card, COL_TILE, 0); lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+        bool hot=(f[i].conf>=3);
+        lv_obj_set_style_border_width(card, hot?2:1, 0);
+        lv_obj_set_style_border_color(card, hot?COL_RED:COL_DGREEN, 0);
+
+        char addr[18]; mac_str(f[i].mac,addr);
+        char l1[96];
+        snprintf(l1,sizeof(l1),"%s%s  [%s]  %s", hot?LV_SYMBOL_WARNING " ":"",
+                 addr, f[i].band?"BLE":"WiFi", f[i].reason);
+        lv_obj_t *t1=lv_label_create(card);
+        lv_label_set_long_mode(t1, LV_LABEL_LONG_DOT); lv_obj_set_width(t1, lv_pct(100));
+        lv_label_set_text(t1,l1);
+        lv_obj_set_style_text_color(t1, hot?COL_RED:COL_YELLOW, 0);
+
+        /* proximity from RSSI (no GPS for fixed cameras) */
+        const char *prox = f[i].rssi>=-55?"VERY CLOSE": f[i].rssi>=-70?"CLOSE": f[i].rssi>=-85?"NEARBY":"FAR";
+        int pct=(f[i].rssi+100)*100/70; if(pct<0)pct=0; if(pct>100)pct=100;
+        char bar[11]; int fill=pct/10; for(int k=0;k<10;k++) bar[k]=(k<fill)?'|':'.'; bar[10]=0;
+        int age=(int)((now_ms-f[i].last_ms)/1000); if(age<0)age=0;
+        char l2[96];
+        snprintf(l2,sizeof(l2),"%s %ddBm  %s  conf %s  x%d  %ds",
+                 bar, f[i].rssi, prox,
+                 f[i].conf>=3?"HIGH":f[i].conf==2?"MED":"LOW", f[i].hits, age);
+        lv_obj_t *t2=lv_label_create(card);
+        lv_label_set_long_mode(t2, LV_LABEL_LONG_DOT); lv_obj_set_width(t2, lv_pct(100));
+        lv_label_set_text(t2,l2);
+        lv_obj_set_style_text_color(t2, COL_GREEN, 0);
+    }
+}
+
 /* ---- periodic UI timer (LVGL task) -------------------------------------- */
 static void ui_tick(lv_timer_t *t)
 {
     (void)t;
     u.frame++;
-    if (u.view_mode == RECON_MODE_DRONE_ID){
+    if (u.uv == UV_DRONE){
         u.sweep_deg = (u.sweep_deg + 6) % 360;
 
         /* trigger a sonar ping when a new/updated newest contact appears */
@@ -514,12 +587,19 @@ static void ui_tick(lv_timer_t *t)
         if (u.ping_frame>=0){ if(++u.ping_frame>=PING_FRAMES) u.ping_frame=-1; }
 
         draw_radar();
+    } else if (u.uv == UV_FLOCK){
+        /* flash the alert label while high-confidence Flock devices are present */
+        rc_flock_t f[RC_FLOCK_MAX];
+        int n=recon_client_get_flock(f,RC_FLOCK_MAX);
+        int high=0; for(int i=0;i<n;i++) if(f[i].conf>=3) high++;
+        if (high){ bool on=(u.frame/4)&1; lv_obj_set_style_text_color(u.flock_alert, on?COL_RED:COL_YELLOW, 0); }
     }
     if (u.dirty){
         u.dirty=false;
-        if (u.view_mode==RECON_MODE_WIFI_SNIFF) refresh_wifi();
-        else if (u.view_mode==RECON_MODE_BLE_SCAN) refresh_ble();
-        else if (u.view_mode==RECON_MODE_DRONE_ID) refresh_drone_list();
+        if (u.uv==UV_WIFI)       refresh_wifi();
+        else if (u.uv==UV_BLE)   refresh_ble();
+        else if (u.uv==UV_DRONE) refresh_drone_list();
+        else if (u.uv==UV_FLOCK) refresh_flock();
     }
 }
 
@@ -574,8 +654,8 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
     lv_obj_set_width(bar, lv_pct(100)); lv_obj_set_height(bar, 44);
     lv_obj_set_flex_flow(bar, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_gap(bar, 4, 0);
-    static const char *names[4]={"NORMAL","WiFi Sniff","BLE Scan","Drone Radar"};
-    for (int i=0;i<4;i++){
+    static const char *names[UV_COUNT]={"NORMAL","WiFi","BLE","Drone","Flock"};
+    for (int i=0;i<UV_COUNT;i++){
         u.btn[i]=lv_btn_create(bar);
         lv_obj_set_flex_grow(u.btn[i],1); lv_obj_set_height(u.btn[i],40);
         lv_obj_set_style_bg_color(u.btn[i], COL_DGREEN, 0);
@@ -664,8 +744,32 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
     lv_obj_set_style_pad_top(u.drone_list,4,0);
     lv_obj_set_scroll_dir(u.drone_list, LV_DIR_VER);
 
+    /* --- Flock detector view: alert header + detection card list --- */
+    u.view_flock=lv_obj_create(u.root);
+    lv_obj_remove_style_all(u.view_flock);
+    lv_obj_set_width(u.view_flock, lv_pct(100)); lv_obj_set_flex_grow(u.view_flock,1);
+    lv_obj_set_flex_flow(u.view_flock, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(u.view_flock,4,0);
+    u.flock_alert=lv_label_create(u.view_flock);
+    lv_label_set_long_mode(u.flock_alert, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(u.flock_alert, lv_pct(100));
+    lv_obj_set_style_text_color(u.flock_alert, COL_GREEN, 0);
+    lv_label_set_text(u.flock_alert,"no Flock signatures — area clear");
+    lv_obj_t *fhint=lv_label_create(u.view_flock);
+    lv_label_set_long_mode(fhint, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(fhint, lv_pct(100));
+    lv_obj_set_style_text_color(fhint, COL_GREY, 0);
+    lv_label_set_text(fhint,"Passive ALPR-camera watch. Matches Wi-Fi + BLE signatures "
+                            "(Flock OUIs, Flock-* SSIDs, Penguin-*/FS Ext Battery names). "
+                            "Community lists — treat MED/LOW as hints, not proof.");
+    u.flock_list=lv_obj_create(u.view_flock);
+    lv_obj_remove_style_all(u.flock_list);
+    lv_obj_set_width(u.flock_list, lv_pct(100)); lv_obj_set_flex_grow(u.flock_list,1);
+    lv_obj_set_flex_flow(u.flock_list, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_scroll_dir(u.flock_list, LV_DIR_VER);
+
     u.timer=lv_timer_create(ui_tick, 80, NULL);
-    show_view(RECON_MODE_NORMAL);
+    show_view(UV_NORMAL);
     recon_client_get_caps();
     ESP_LOGI(TAG,"recon page created");
     return u.root;
