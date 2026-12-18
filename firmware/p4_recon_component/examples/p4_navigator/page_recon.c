@@ -43,6 +43,13 @@ void page_recon_link_init(void)
     recon_host_link_attach();                       /* register C6 -> host callback */
     recon_ble_p4_init();                            /* register P4 NimBLE scanner */
     s_link_ready = true;
+
+#ifdef RECON_C6_AUTOFLASH
+    /* Unattended first-boot C6 update: pings the C6 for recon caps and only
+     * flashes (safe probe -> spare slot -> rollback) if it is still stock. No-op
+     * once the C6 runs our firmware. Compiled in only for the autoflash build. */
+    recon_c6flash_autorun_if_stock();
+#endif
 }
 
 /* One-tap C6 firmware update. Spawns a background task (probe -> flash -> log);

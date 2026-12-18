@@ -11,6 +11,6 @@
 idf_component_register(
     SRCS "recon_c6flash.c"
     INCLUDE_DIRS "include"
-    REQUIRES recon_ota
+    REQUIRES recon_ota recon_client
     EMBED_FILES "network_adapter.bin"
 )

@@ -38,6 +38,14 @@ bool recon_c6flash_start_task(void);
 /* True while an update task is in flight. */
 bool recon_c6flash_busy(void);
 
+/* Unattended auto-update: spawns a task that waits for the recon link to settle,
+ * pings the C6 for recon caps, and — only if the C6 does NOT answer (i.e. it is
+ * still the stock esp-hosted slave) — runs recon_c6flash_start_task(). A C6 that
+ * already runs our recon firmware answers, so this is a no-op after the first
+ * successful update. Safe either way (probe-first, spare-slot-only, rollback).
+ * Call once, after recon_client is initialised. */
+void recon_c6flash_autorun_if_stock(void);
+
 #ifdef __cplusplus
 }
 #endif

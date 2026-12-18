@@ -3,6 +3,7 @@
  * Receive/decode-only recon image. Self-gating via the safe probe.
  */
 #include "recon_c6flash.h"
+#include "recon_client.h"   /* caps ping to tell stock C6 from a recon C6 */
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -80,4 +81,36 @@ bool recon_c6flash_start_task(void)
         return false;
     }
     return true;
+}
+
+/* ---- self-gating auto-update ------------------------------------------- *
+ * Flash the C6 only if it is NOT already running our recon firmware. We tell
+ * them apart by asking for recon caps: our recon slave answers, the stock
+ * esp-hosted slave does not (it has no handler for our custom msg-id). So this
+ * runs the update exactly once — the first boot where the C6 is still stock —
+ * and skips forever after. Safe either way: recon_c6flash_start_task() runs the
+ * safe probe first and only writes the spare slot. */
+static void autorun_task(void *arg)
+{
+    (void)arg;
+    vTaskDelay(pdMS_TO_TICKS(6000));           /* let the recon link settle */
+
+    recon_caps_t caps;
+    recon_client_get_caps();                   /* stock C6 won't answer */
+    for (int i = 0; i < 30 && !recon_client_caps(&caps); i++)
+        vTaskDelay(pdMS_TO_TICKS(100));        /* up to 3 s for a reply */
+
+    if (recon_client_caps(&caps)) {
+        ESP_LOGW(TAG, "C6 already runs recon firmware (caps received) — no update needed");
+        vTaskDelete(NULL);
+        return;
+    }
+    ESP_LOGW(TAG, "C6 not answering recon (stock slave) — starting auto-update");
+    recon_c6flash_start_task();                /* safe probe -> flash spare slot */
+    vTaskDelete(NULL);
+}
+
+void recon_c6flash_autorun_if_stock(void)
+{
+    xTaskCreate(autorun_task, "c6auto", 4096, NULL, 4, NULL);
 }
