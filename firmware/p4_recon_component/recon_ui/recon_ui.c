@@ -35,6 +35,11 @@
 /* bold tab font (vendored, generated from Montserrat 700 -- see recon_font_bold.c) */
 LV_FONT_DECLARE(recon_font_bold);
 
+/* TEMP debug build: dump on-device telemetry-row geometry over serial once, so
+ * we can see why the deck lays the value column out differently than the PC
+ * render harness. Remove after diagnosing. */
+#define RECON_DBG_GEOM 1
+
 /* The host deck sets the theme's default label font to Montserrat 20
  * (ui.h FONT_BODY). The recon page's dense key/value rows are designed around a
  * compact font, so pin explicit sizes here instead of inheriting that 20px
@@ -45,7 +50,7 @@ LV_FONT_DECLARE(recon_font_bold);
 
 /* bump this on every UI change so we can see on-device/serial exactly which
  * build is running (catches stale incremental builds / duplicate page copies). */
-#define RECON_UI_BUILD "r9 font"
+#define RECON_UI_BUILD "r9d geom"
 
 /* deck palette -- matches the Navigator app's ui.h (COL_BG / COL_YELLOW) so the
  * full-screen Recon layer reads as a native page. */
@@ -101,6 +106,9 @@ static struct {
     int64_t    ping_src_ms;      /* last_ms of the contact we last pinged for */
     int        ping_frame;       /* 0..PING_FRAMES-1 while active, else -1 */
     int        uv;               /* current UI view (UV_*) */
+#ifdef RECON_DBG_GEOM
+    bool       geom_dumped;
+#endif
 } u;
 
 /* ---- helpers ------------------------------------------------------------ */
@@ -817,6 +825,26 @@ static void ui_tick(lv_timer_t *t)
 
         draw_radar();
         update_telemetry();          /* keep the telemetry panel live */
+#ifdef RECON_DBG_GEOM
+        if (!u.geom_dumped && u.tele_v[0]){
+            u.geom_dumped = true;
+            lv_obj_update_layout(u.root);
+            const lv_font_t *fk=&lv_font_montserrat_14; const lv_font_t *fb=&recon_font_bold;
+            ESP_LOGW(TAG,"GEOM fonts: mont14 lh=%d  bold lh=%d",
+                     (int)lv_font_get_line_height(fk), (int)lv_font_get_line_height(fb));
+            if (u.tele_hdr){ lv_obj_t*h=u.tele_hdr;
+                ESP_LOGW(TAG,"GEOM hdr    y=%d h=%d", (int)lv_obj_get_y(h),(int)lv_obj_get_height(h)); }
+            for (int i=0;i<3;i++){
+                lv_obj_t *v=u.tele_v[i]; if(!v) continue;
+                lv_obj_t *row=lv_obj_get_parent(v);
+                lv_obj_t *k=lv_obj_get_child(row,0);
+                ESP_LOGW(TAG,"GEOM row%d: row y=%d h=%d | key y=%d h=%d | val y=%d h=%d",
+                    i,(int)lv_obj_get_y(row),(int)lv_obj_get_height(row),
+                    (int)lv_obj_get_y(k),(int)lv_obj_get_height(k),
+                    (int)lv_obj_get_y(v),(int)lv_obj_get_height(v));
+            }
+        }
+#endif
     } else if (u.uv == UV_FLOCK){
         /* flash the alert label while high-confidence Flock devices are present */
         rc_flock_t f[RC_FLOCK_MAX];
