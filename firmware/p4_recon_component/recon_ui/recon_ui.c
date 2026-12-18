@@ -37,7 +37,7 @@ LV_FONT_DECLARE(recon_font_bold);
 
 /* bump this on every UI change so we can see on-device/serial exactly which
  * build is running (catches stale incremental builds / duplicate page copies). */
-#define RECON_UI_BUILD "r7 radar+demo"
+#define RECON_UI_BUILD "r8 fit"
 
 /* deck palette -- matches the Navigator app's ui.h (COL_BG / COL_YELLOW) so the
  * full-screen Recon layer reads as a native page. */
@@ -58,7 +58,7 @@ LV_FONT_DECLARE(recon_font_bold);
 #define COL_TXTOFF  lv_color_hex(0x4f9e7a)
 #define COL_TXTON   lv_color_hex(0xd6ffe9)
 
-#define RADAR_SZ      330
+#define RADAR_SZ      272
 #define RADAR_RANGE_M 2000.0f   /* edge of scope = 2 km */
 #define PING_FRAMES   13        /* sonar ping lifetime (frames, ~1 s @80ms) */
 
@@ -651,30 +651,27 @@ static void set_tele(int i, const char *txt)
  * looks empty, contact or not. */
 static void update_scan_rows(int n, int64_t newest_ms)
 {
+    (void)n;
     if (!u.scan_v[0]) return;
     char v[24];
     int64_t now=esp_timer_get_time()/1000;
 
+    /* Uptime */
     if (u.drone_t0){ int s=(int)((now-u.drone_t0)/1000); if(s<0)s=0;
         snprintf(v,sizeof(v),"%d:%02d",s/60,s%60); } else strcpy(v,"--");
     if (strcmp(lv_label_get_text(u.scan_v[0]),v)) lv_label_set_text(u.scan_v[0],v);
 
+    /* Frames seen (beacons + probes) */
     recon_pkt_evt_t c; recon_client_counters(&c);
     snprintf(v,sizeof(v),"%lu",(unsigned long)(c.beacons+c.probes));
     if (strcmp(lv_label_get_text(u.scan_v[1]),v)) lv_label_set_text(u.scan_v[1],v);
 
-    rc_ble_t b[RC_BLE_MAX]; int bn=recon_client_get_bles(b,RC_BLE_MAX);
-    snprintf(v,sizeof(v),"%d",bn);
-    if (strcmp(lv_label_get_text(u.scan_v[2]),v)) lv_label_set_text(u.scan_v[2],v);
-
-    if (c.channel) snprintf(v,sizeof(v),"%u",c.channel); else strcpy(v,"hop");
-    if (strcmp(lv_label_get_text(u.scan_v[3]),v)) lv_label_set_text(u.scan_v[3],v);
-
+    /* Last contact */
     if (newest_ms>=0){ int a=(int)((now-newest_ms)/1000); if(a<0)a=0;
         if(a<1) strcpy(v,"now"); else if(a<60) snprintf(v,sizeof(v),"%ds ago",a);
         else snprintf(v,sizeof(v),"%dm ago",a/60);
-    } else strcpy(v, u.demo_on?"--":"none");
-    if (strcmp(lv_label_get_text(u.scan_v[4]),v)) lv_label_set_text(u.scan_v[4],v);
+    } else strcpy(v,"none");
+    if (strcmp(lv_label_get_text(u.scan_v[2]),v)) lv_label_set_text(u.scan_v[2],v);
 }
 
 static void update_telemetry(void)
@@ -1109,6 +1106,8 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
     lv_obj_set_style_bg_color(right, COL_PANEL, 0); lv_obj_set_style_bg_opa(right, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(right,1,0); lv_obj_set_style_border_color(right, COL_DGREEN, 0);
     lv_obj_set_style_radius(right,4,0); lv_obj_set_style_pad_all(right,0,0);
+    lv_obj_set_scroll_dir(right, LV_DIR_NONE);   /* never scroll-shift the rows */
+    lv_obj_clear_flag(right, LV_OBJ_FLAG_SCROLLABLE);
 
     u.tele_hdr=lv_label_create(right);
     lv_obj_set_width(u.tele_hdr, lv_pct(100));
@@ -1120,10 +1119,11 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
 
     lv_obj_t *tb=lv_obj_create(right);
     lv_obj_remove_style_all(tb);
-    lv_obj_set_width(tb, lv_pct(100)); lv_obj_set_flex_grow(tb,1);
+    lv_obj_set_width(tb, lv_pct(100)); lv_obj_set_height(tb, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(tb, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_hor(tb,8,0); lv_obj_set_style_pad_ver(tb,4,0);
+    lv_obj_set_style_pad_hor(tb,8,0); lv_obj_set_style_pad_ver(tb,3,0);
     lv_obj_set_style_pad_row(tb,2,0);
+    lv_obj_clear_flag(tb, LV_OBJ_FLAG_SCROLLABLE);
     static const char *tk[8]={"UAS ID","Type","Source","Altitude","Speed","Heading","Distance","Operator"};
     for (int i=0;i<8;i++){
         u.tele_v[i]=make_kv(tb, tk[i]);
@@ -1134,8 +1134,13 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
     lv_obj_set_style_text_color(u.tele_v[2], COL_CYAN, 0);     /* Source   */
     lv_obj_set_style_text_color(u.tele_v[6], COL_CYAN, 0);     /* Distance */
 
-    /* LIVE SCAN subsection -- always-populated session stats so the panel never
-     * reads empty, contact or not */
+    /* spacer pushes the LIVE SCAN block to the bottom of the panel so the panel
+     * always looks full, with no overlap */
+    lv_obj_t *spacer=lv_obj_create(right);
+    lv_obj_remove_style_all(spacer);
+    lv_obj_set_width(spacer, lv_pct(100)); lv_obj_set_flex_grow(spacer,1);
+
+    /* LIVE SCAN subsection -- always-populated session stats */
     lv_obj_t *sh=lv_label_create(right);
     lv_obj_set_width(sh, lv_pct(100));
     lv_label_set_text(sh, "LIVE SCAN");
@@ -1147,10 +1152,12 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
     lv_obj_remove_style_all(sbb);
     lv_obj_set_width(sbb, lv_pct(100)); lv_obj_set_height(sbb, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(sbb, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_hor(sbb,8,0); lv_obj_set_style_pad_ver(sbb,4,0);
+    lv_obj_set_style_pad_hor(sbb,8,0); lv_obj_set_style_pad_ver(sbb,3,0);
     lv_obj_set_style_pad_row(sbb,2,0);
-    static const char *sk[5]={"Uptime","Frames seen","BLE seen","Channel","Last contact"};
-    for (int i=0;i<5;i++) u.scan_v[i]=make_kv(sbb, sk[i]);
+    lv_obj_clear_flag(sbb, LV_OBJ_FLAG_SCROLLABLE);
+    static const char *sk[3]={"Uptime","Frames seen","Last contact"};
+    for (int i=0;i<3;i++) u.scan_v[i]=make_kv(sbb, sk[i]);
+    u.scan_v[3]=NULL; u.scan_v[4]=NULL;
 
     /* --- Flock detector view: alert header + detection card list --- */
     u.view_flock=lv_obj_create(u.root);
