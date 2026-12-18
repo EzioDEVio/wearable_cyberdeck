@@ -35,9 +35,17 @@
 /* bold tab font (vendored, generated from Montserrat 700 -- see recon_font_bold.c) */
 LV_FONT_DECLARE(recon_font_bold);
 
+/* The host deck sets the theme's default label font to Montserrat 20
+ * (ui.h FONT_BODY). The recon page's dense key/value rows are designed around a
+ * compact font, so pin explicit sizes here instead of inheriting that 20px
+ * default -- otherwise the rows grow, overflow the panel, and the value column
+ * drifts out of line with the keys. Montserrat 14/16 are always enabled. */
+#define FONT_KV   (&lv_font_montserrat_14)   /* key + plain value rows      */
+#define FONT_HDR  (&lv_font_montserrat_16)   /* panel section headers       */
+
 /* bump this on every UI change so we can see on-device/serial exactly which
  * build is running (catches stale incremental builds / duplicate page copies). */
-#define RECON_UI_BUILD "r8 fit"
+#define RECON_UI_BUILD "r9 font"
 
 /* deck palette -- matches the Navigator app's ui.h (COL_BG / COL_YELLOW) so the
  * full-screen Recon layer reads as a native page. */
@@ -901,8 +909,12 @@ static lv_obj_t *make_kv(lv_obj_t *parent, const char *key)
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_t *k=lv_label_create(row); lv_label_set_text(k,key);
+    lv_label_set_long_mode(k, LV_LABEL_LONG_CLIP);     /* never wrap a key onto 2 lines */
+    lv_obj_set_style_text_font(k, FONT_KV, 0);         /* pin: don't inherit the host theme's 20px default */
     lv_obj_set_style_text_color(k, COL_GREY, 0);
     lv_obj_t *v=lv_label_create(row); lv_label_set_text(v,"--");
+    lv_label_set_long_mode(v, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_font(v, FONT_KV, 0);         /* caller may override (e.g. recon_font_bold) */
     lv_obj_set_style_text_color(v, COL_GREEN, 0);
     return v;
 }
@@ -1113,6 +1125,7 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
     lv_obj_set_width(u.tele_hdr, lv_pct(100));
     lv_label_set_long_mode(u.tele_hdr, LV_LABEL_LONG_DOT);
     lv_label_set_text(u.tele_hdr, LV_SYMBOL_GPS " TELEMETRY");
+    lv_obj_set_style_text_font(u.tele_hdr, FONT_HDR, 0);
     lv_obj_set_style_text_color(u.tele_hdr, COL_BG, 0);
     lv_obj_set_style_bg_color(u.tele_hdr, COL_CYAN, 0); lv_obj_set_style_bg_opa(u.tele_hdr, LV_OPA_COVER, 0);
     lv_obj_set_style_pad_hor(u.tele_hdr,5,0); lv_obj_set_style_pad_ver(u.tele_hdr,3,0);
@@ -1144,6 +1157,7 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
     lv_obj_t *sh=lv_label_create(right);
     lv_obj_set_width(sh, lv_pct(100));
     lv_label_set_text(sh, "LIVE SCAN");
+    lv_obj_set_style_text_font(sh, FONT_HDR, 0);
     lv_obj_set_style_text_color(sh, COL_BG, 0);
     lv_obj_set_style_bg_color(sh, COL_DGREEN, 0); lv_obj_set_style_bg_opa(sh, LV_OPA_COVER, 0);
     lv_obj_set_style_pad_hor(sh,5,0); lv_obj_set_style_pad_ver(sh,2,0);
