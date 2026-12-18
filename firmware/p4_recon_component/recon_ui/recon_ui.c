@@ -1222,4 +1222,5 @@ void recon_ui__sim_select(int uv)
     u.dirty = true;
 }
 void recon_ui__sim_tick(void){ if (u.timer) ui_tick(u.timer); }
+void recon_ui__sim_demo(int on){ u.demo_on = on?true:false; u.dirty = true; }
 #endif
