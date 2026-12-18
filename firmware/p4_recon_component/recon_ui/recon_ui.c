@@ -37,7 +37,7 @@ LV_FONT_DECLARE(recon_font_bold);
 
 /* bump this on every UI change so we can see on-device/serial exactly which
  * build is running (catches stale incremental builds / duplicate page copies). */
-#define RECON_UI_BUILD "r3 radar280+bold"
+#define RECON_UI_BUILD "r4 droneHUD+bold4"
 
 /* deck palette -- matches the Navigator app's ui.h (COL_BG / COL_YELLOW) so the
  * full-screen Recon layer reads as a native page. */
@@ -58,7 +58,7 @@ LV_FONT_DECLARE(recon_font_bold);
 #define COL_TXTOFF  lv_color_hex(0x4f9e7a)
 #define COL_TXTON   lv_color_hex(0xd6ffe9)
 
-#define RADAR_SZ      280
+#define RADAR_SZ      300
 #define RADAR_RANGE_M 2000.0f   /* edge of scope = 2 km */
 #define PING_FRAMES   13        /* sonar ping lifetime (frames, ~1 s @80ms) */
 
@@ -243,6 +243,17 @@ static void radar_render_static(void)
     const int cx=RADAR_SZ/2, cy=RADAR_SZ/2, rmax=RADAR_SZ/2-10;
     lv_canvas_fill_bg(u.radar, COL_BG, LV_OPA_COVER);
     lv_layer_t layer; lv_canvas_init_layer(u.radar, &layer);
+
+    /* soft HUD glow: translucent filled discs fading outward so the scope reads
+     * as a lit display rather than thin line-art */
+    for (int k=3;k>=1;k--){
+        lv_draw_rect_dsc_t g; lv_draw_rect_dsc_init(&g);
+        g.bg_color=COL_GREEN; g.radius=LV_RADIUS_CIRCLE;
+        g.bg_opa=(lv_opa_t)(10 + (3-k)*9);     /* brighter toward centre */
+        int rr=rmax*k/3;
+        lv_area_t ga={cx-rr,cy-rr,cx+rr,cy+rr};
+        lv_draw_rect(&layer,&g,&ga);
+    }
 
     /* range rings */
     lv_draw_arc_dsc_t a; lv_draw_arc_dsc_init(&a);
@@ -877,7 +888,7 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
         lv_label_set_text(make_kv(sb,"TX"),          "receive-only");
         lv_obj_t *bld = make_kv(sb,"UI build");
         lv_label_set_text(bld, RECON_UI_BUILD);
-        lv_obj_set_style_text_color(bld, COL_YELLOW, 0);
+        lv_obj_set_style_text_color(bld, COL_GREY, 0);   /* subtle */
 
         lv_obj_t *mb=make_panel(u.view_normal,"MODES",true,1);
         mode_row(mb, RECON_ICON_WIFI,  "WiFi Sniff",  "APs / probes / EAPOL");
@@ -941,6 +952,7 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
     lv_obj_remove_style_all(left);
     lv_obj_set_size(left, RADAR_SZ+8, lv_pct(100));
     lv_obj_set_flex_flow(left, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(left, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(left,4,0);
 
     u.drone_alert=lv_label_create(left);
@@ -959,8 +971,16 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
         radar_render_static();          /* pre-render the scope once */
     } else ESP_LOGE(TAG,"radar buffer alloc failed");
 
-    /* stats strip under the radar */
-    lv_obj_t *stats=lv_obj_create(left);
+    lv_obj_t *right=lv_obj_create(u.view_drone);
+    lv_obj_remove_style_all(right);
+    lv_obj_set_flex_grow(right,1); lv_obj_set_height(right, lv_pct(100));
+    lv_obj_set_flex_flow(right, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_left(right,6,0);
+    lv_obj_set_style_pad_row(right,4,0);
+
+    /* stats strip at the top of the right column (DRONES / CLOSEST / SIGNAL) --
+     * moved here out of the radar column so it can never clip the scope */
+    lv_obj_t *stats=lv_obj_create(right);
     lv_obj_remove_style_all(stats);
     lv_obj_set_width(stats, lv_pct(100)); lv_obj_set_height(stats, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(stats, LV_FLEX_FLOW_ROW);
@@ -969,11 +989,6 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
     u.stat_val[1]=make_stat_tile(stats,"CLOSEST");
     u.stat_val[2]=make_stat_tile(stats,"SIGNAL");
 
-    lv_obj_t *right=lv_obj_create(u.view_drone);
-    lv_obj_remove_style_all(right);
-    lv_obj_set_flex_grow(right,1); lv_obj_set_height(right, lv_pct(100));
-    lv_obj_set_flex_flow(right, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_left(right,6,0);
     /* section header as a tactical bar */
     lv_obj_t *dh=lv_label_create(right);
     lv_obj_set_width(dh, lv_pct(100));
