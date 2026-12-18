@@ -491,7 +491,7 @@ static void refresh_wifi(void)
     snprintf(v,sizeof(v),"%lu",(unsigned long)c.eapol);        lv_label_set_text(u.wifi_v[3],v);
     snprintf(v,sizeof(v),"%u",c.channel);                      lv_label_set_text(u.wifi_v[4],v);
     if (u.wifi_counts){
-        char buf[48]; snprintf(buf,sizeof(buf),LV_SYMBOL_WIFI " ACCESS POINTS \xC2\xB7 %d",n);
+        char buf[48]; snprintf(buf,sizeof(buf),LV_SYMBOL_WIFI " ACCESS POINTS \xE2\x80\xA2 %d",n);
         lv_label_set_text(u.wifi_counts,buf);
     }
 }
@@ -543,7 +543,7 @@ static void update_telemetry(void)
 
     char v[40];
     if (sel<0){
-        lv_label_set_text(u.tele_hdr, LV_SYMBOL_GPS " TELEMETRY  \xC2\xB7  no contact");
+        lv_label_set_text(u.tele_hdr, LV_SYMBOL_GPS " TELEMETRY  \xE2\x80\xA2  no contact");
         for (int i=0;i<8;i++) set_tele(i,"--");
         return;
     }
@@ -553,7 +553,7 @@ static void update_telemetry(void)
     char id[22];
     if (e->uas_id[0]) snprintf(id,sizeof(id),"%.18s",e->uas_id);
     else { const uint8_t *m=e->mac; snprintf(id,sizeof(id),"%02X:%02X:%02X",m[3],m[4],m[5]); }
-    snprintf(v,sizeof(v),LV_SYMBOL_GPS " TELEMETRY  \xC2\xB7  %s", id);
+    snprintf(v,sizeof(v),LV_SYMBOL_GPS " TELEMETRY  \xE2\x80\xA2  %s", id);
     lv_label_set_text(u.tele_hdr, v);
 
     set_tele(0, id);                                   /* UAS ID   */
