@@ -100,6 +100,57 @@ static void feed_rid(const uint8_t addr[6], int8_t rssi, const uint8_t *adv, uin
     if (emit) recon_client_inject_drone(&out);
 }
 
+/* ---- tracker classification (AirTag / Tile / SmartTag) ------------------ */
+/* Scans the raw advertisement TLVs for personal-tracker signatures. Receive /
+ * decode only. We key on very specific signatures to avoid flagging every phone
+ * or earbud:
+ *   - Apple Find My: mfg company 0x004C with Apple type 0x12 (a *separated*
+ *     Find My accessory, i.e. an AirTag away from its owner), or Find My
+ *     service data UUID 0xFD44 (third-party Find My tags).
+ *   - Tile: company 0x0157, or service UUID 0xFEED / 0xFEEC.
+ *   - Samsung SmartTag: offline-finding service UUID 0xFD5A.
+ */
+static rc_tracker_kind_t classify_tracker(const uint8_t *adv, uint8_t len)
+{
+    int i = 0;
+    while (i + 1 < len) {
+        uint8_t adlen = adv[i];
+        if (adlen == 0) break;
+        if (i + 1 + adlen > len) break;
+        uint8_t type = adv[i + 1];
+        const uint8_t *d = &adv[i + 2];
+        uint8_t dl = (uint8_t)(adlen - 1);
+        if (type == 0xFF && dl >= 2) {                 /* manufacturer data */
+            uint16_t comp = (uint16_t)(d[0] | (d[1] << 8));
+            if (comp == 0x004C && dl >= 3 && d[2] == 0x12) return RC_TRACKER_FINDMY;
+            if (comp == 0x0157) return RC_TRACKER_TILE;
+        } else if (type == 0x16 && dl >= 2) {          /* service data, 16-bit */
+            uint16_t uuid = (uint16_t)(d[0] | (d[1] << 8));
+            if (uuid == 0xFEED || uuid == 0xFEEC) return RC_TRACKER_TILE;
+            if (uuid == 0xFD5A) return RC_TRACKER_SAMSUNG;
+            if (uuid == 0xFD44) return RC_TRACKER_FINDMY;
+        } else if ((type == 0x02 || type == 0x03) && dl >= 2) {  /* 16-bit UUID list */
+            for (int j = 0; j + 1 < dl; j += 2) {
+                uint16_t uuid = (uint16_t)(d[j] | (d[j + 1] << 8));
+                if (uuid == 0xFEED || uuid == 0xFEEC) return RC_TRACKER_TILE;
+                if (uuid == 0xFD5A) return RC_TRACKER_SAMSUNG;
+                if (uuid == 0xFD44) return RC_TRACKER_FINDMY;
+            }
+        }
+        i += adlen + 1;
+    }
+    return RC_TRACKER_NONE;
+}
+
+static void feed_tracker(const uint8_t addr[6], int8_t rssi, const uint8_t *adv, uint8_t len)
+{
+    rc_tracker_kind_t k = classify_tracker(adv, len);
+    if (k == RC_TRACKER_NONE) return;
+    uint8_t maddr[6];
+    for (int i = 0; i < 6; i++) maddr[i] = addr[5 - i];   /* MSB-first, matches UI */
+    recon_client_inject_tracker(maddr, (uint8_t)k, rssi);
+}
+
 /* ---- GAP discovery callback (runs on the NimBLE host task) --------------- */
 static int gap_event(struct ble_gap_event *event, void *arg)
 {
@@ -114,6 +165,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
         else
             emit_device(event->disc.addr.val, event->disc.addr.type, event->disc.rssi, NULL);
         feed_rid(event->disc.addr.val, event->disc.rssi, data, dlen);
+        feed_tracker(event->disc.addr.val, event->disc.rssi, data, dlen);
         return 0;
     }
 #if defined(CONFIG_BT_NIMBLE_EXT_ADV) && CONFIG_BT_NIMBLE_EXT_ADV
@@ -124,6 +176,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
         if (ble_hs_adv_parse_fields(&f, data, dlen) == 0)
             emit_device(event->ext_disc.addr.val, event->ext_disc.addr.type, event->ext_disc.rssi, &f);
         feed_rid(event->ext_disc.addr.val, event->ext_disc.rssi, data, dlen);
+        feed_tracker(event->ext_disc.addr.val, event->ext_disc.rssi, data, dlen);
         return 0;
     }
 #endif
