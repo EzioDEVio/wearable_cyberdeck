@@ -46,7 +46,7 @@ LV_FONT_DECLARE(recon_font_bold);
 
 /* bump this on every UI change so we can see on-device/serial exactly which
  * build is running (catches stale incremental builds / duplicate page copies). */
-#define RECON_UI_BUILD "r10 kvfix"
+#define RECON_UI_BUILD "r11 tabs"
 
 /* deck palette -- matches the Navigator app's ui.h (COL_BG / COL_YELLOW) so the
  * full-screen Recon layer reads as a native page. */
@@ -779,6 +779,7 @@ static void refresh_flock(void)
                  addr, f[i].band?"BLE":"WiFi", f[i].reason);
         lv_obj_t *t1=lv_label_create(card);
         lv_label_set_long_mode(t1, LV_LABEL_LONG_DOT); lv_obj_set_width(t1, lv_pct(100));
+        lv_obj_set_style_text_font(t1, FONT_KV, 0);
         lv_label_set_text(t1,l1);
         lv_obj_set_style_text_color(t1, hot?COL_RED:COL_YELLOW, 0);
 
@@ -795,6 +796,7 @@ static void refresh_flock(void)
                  f[i].conf>=3?"HIGH":f[i].conf==2?"MED":"LOW", f[i].hits, age);
         lv_obj_t *t2=lv_label_create(card);
         lv_label_set_long_mode(t2, LV_LABEL_LONG_DOT); lv_obj_set_width(t2, lv_pct(100));
+        lv_obj_set_style_text_font(t2, FONT_KV, 0);
         lv_label_set_text(t2,l2);
         lv_obj_set_style_text_color(t2, COL_GREEN, 0);
     }
@@ -843,6 +845,11 @@ static lv_obj_t *make_table(lv_obj_t *parent, int cols)
     lv_obj_set_style_bg_color(tb, COL_BG, LV_PART_ITEMS);
     lv_obj_set_style_text_color(tb, COL_GREEN, LV_PART_ITEMS);
     lv_obj_set_style_border_color(tb, COL_DGREEN, LV_PART_ITEMS);
+    /* pin the cell font (don't inherit the host theme's 20px default, which made
+     * narrow columns like CH/RSSI/ENC wrap) and keep cells compact */
+    lv_obj_set_style_text_font(tb, FONT_KV, LV_PART_ITEMS);
+    lv_obj_set_style_pad_hor(tb, 4, LV_PART_ITEMS);
+    lv_obj_set_style_pad_ver(tb, 3, LV_PART_ITEMS);
     lv_table_set_col_cnt(tb, cols);
     return tb;
 }
@@ -864,9 +871,11 @@ static lv_obj_t *make_stat_tile(lv_obj_t *parent, const char *caption)
     lv_obj_set_style_border_color(tile, COL_DGREEN, 0);
     lv_obj_t *cap=lv_label_create(tile);
     lv_label_set_text(cap,caption);
+    lv_obj_set_style_text_font(cap, FONT_KV, 0);
     lv_obj_set_style_text_color(cap, COL_GREY, 0);
     lv_obj_t *val=lv_label_create(tile);
     lv_label_set_text(val,"--");
+    lv_obj_set_style_text_font(val, FONT_HDR, 0);
     lv_obj_set_style_text_color(val, COL_YELLOW, 0);
     return val;
 }
@@ -887,6 +896,8 @@ static lv_obj_t *make_panel(lv_obj_t *parent, const char *title, bool cyan, int 
     lv_obj_t *h=lv_label_create(p);
     lv_obj_set_width(h, lv_pct(100));
     lv_label_set_text(h, title);
+    lv_label_set_long_mode(h, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_font(h, FONT_HDR, 0);   /* pin: match the Drone tab's header, not the 20px theme default */
     lv_obj_set_style_text_color(h, COL_BG, 0);
     lv_obj_set_style_bg_color(h, cyan?COL_CYAN:COL_YELLOW, 0);
     lv_obj_set_style_bg_opa(h, LV_OPA_COVER, 0);
@@ -987,6 +998,7 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
 
     /* suspended banner */
     u.banner=lv_label_create(u.root);
+    lv_obj_set_style_text_font(u.banner, FONT_KV, 0);   /* compact: fit the line, don't inherit 20px */
     lv_obj_set_style_text_color(u.banner, COL_YELLOW, 0);
     lv_label_set_long_mode(u.banner, LV_LABEL_LONG_SCROLL_CIRCULAR);
     lv_obj_set_width(u.banner, lv_pct(100));
@@ -1049,6 +1061,9 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
     {
         lv_obj_t *lp=make_panel(u.view_ble,"BLE DEVICES",false,3);
         u.ble_table=make_table(lp,3);
+        lv_table_set_col_width(u.ble_table,0,170);  /* NAME */
+        lv_table_set_col_width(u.ble_table,1,60);   /* RSSI */
+        lv_table_set_col_width(u.ble_table,2,166);  /* ADDR */
         lv_obj_t *rp=make_panel(u.view_ble,"STATS",true,2);
         recon_icon_create(rp, RECON_ICON_BLE, 30);
         u.ble_v[0]=make_kv(rp,"Devices");
@@ -1058,6 +1073,7 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
         lv_obj_t *note=lv_label_create(rp);
         lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
         lv_obj_set_width(note, lv_pct(100));
+        lv_obj_set_style_text_font(note, FONT_KV, 0);
         lv_obj_set_style_text_color(note, COL_GREY, 0);
         lv_label_set_text(note, "Observer-only -- no connect / no SCAN_REQ. Keyboard unaffected.");
     }
@@ -1199,6 +1215,7 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
     u.flock_alert=lv_label_create(fhdr);
     lv_label_set_long_mode(u.flock_alert, LV_LABEL_LONG_DOT);
     lv_obj_set_flex_grow(u.flock_alert,1);
+    lv_obj_set_style_text_font(u.flock_alert, FONT_HDR, 0);
     lv_obj_set_style_text_color(u.flock_alert, COL_GREEN, 0);
     lv_label_set_text(u.flock_alert,"no Flock signatures -- area clear");
 
@@ -1218,6 +1235,7 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
     lv_obj_t *fhint=lv_label_create(u.view_flock);
     lv_label_set_long_mode(fhint, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(fhint, lv_pct(100));
+    lv_obj_set_style_text_font(fhint, FONT_KV, 0);
     lv_obj_set_style_text_color(fhint, COL_GREY, 0);
     lv_label_set_text(fhint,"Passive ALPR-camera watch. Matches Wi-Fi + BLE signatures "
                             "(Flock OUIs, Flock-* SSIDs, Penguin-*/FS Ext Battery names). "
