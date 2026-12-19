@@ -35,11 +35,6 @@
 /* bold tab font (vendored, generated from Montserrat 700 -- see recon_font_bold.c) */
 LV_FONT_DECLARE(recon_font_bold);
 
-/* TEMP debug build: dump on-device telemetry-row geometry over serial once, so
- * we can see why the deck lays the value column out differently than the PC
- * render harness. Remove after diagnosing. */
-#define RECON_DBG_GEOM 1
-
 /* The host deck sets the theme's default label font to Montserrat 20
  * (ui.h FONT_BODY). The recon page's dense key/value rows are designed around a
  * compact font, so pin explicit sizes here instead of inheriting that 20px
@@ -47,10 +42,11 @@ LV_FONT_DECLARE(recon_font_bold);
  * drifts out of line with the keys. Montserrat 14/16 are always enabled. */
 #define FONT_KV   (&lv_font_montserrat_14)   /* key + plain value rows      */
 #define FONT_HDR  (&lv_font_montserrat_16)   /* panel section headers       */
+#define KV_ROW_H  20                         /* fixed k/v row height (fits bold value lh=20) */
 
 /* bump this on every UI change so we can see on-device/serial exactly which
  * build is running (catches stale incremental builds / duplicate page copies). */
-#define RECON_UI_BUILD "r9e geom2"
+#define RECON_UI_BUILD "r10 kvfix"
 
 /* deck palette -- matches the Navigator app's ui.h (COL_BG / COL_YELLOW) so the
  * full-screen Recon layer reads as a native page. */
@@ -106,9 +102,6 @@ static struct {
     int64_t    ping_src_ms;      /* last_ms of the contact we last pinged for */
     int        ping_frame;       /* 0..PING_FRAMES-1 while active, else -1 */
     int        uv;               /* current UI view (UV_*) */
-#ifdef RECON_DBG_GEOM
-    bool       geom_dumped;
-#endif
 } u;
 
 /* ---- helpers ------------------------------------------------------------ */
@@ -825,31 +818,6 @@ static void ui_tick(lv_timer_t *t)
 
         draw_radar();
         update_telemetry();          /* keep the telemetry panel live */
-#ifdef RECON_DBG_GEOM
-        /* dump only once a contact is present, so values carry real text
-         * (the empty "--" layout is already known-good) */
-        if (!u.geom_dumped && u.tele_v[0]){
-            rc_drone_t _d[RC_DRONE_MAX];
-            int _n = get_drones_ui(_d, RC_DRONE_MAX);
-            if (_n > 0){
-                u.geom_dumped = true;
-                lv_obj_update_layout(u.root);
-                ESP_LOGW(TAG,"GEOM(contact) hdr y=%d h=%d  hdr_txt='%s'",
-                    (int)lv_obj_get_y(u.tele_hdr),(int)lv_obj_get_height(u.tele_hdr),
-                    lv_label_get_text(u.tele_hdr));
-                for (int i=0;i<8;i++){
-                    lv_obj_t *v=u.tele_v[i]; if(!v) continue;
-                    lv_obj_t *row=lv_obj_get_parent(v);
-                    lv_obj_t *k=lv_obj_get_child(row,0);
-                    ESP_LOGW(TAG,"GEOM r%d row(y=%d h=%d) key(y=%d h=%d w=%d) val(x=%d y=%d h=%d w=%d) '%s'",
-                        i,(int)lv_obj_get_y(row),(int)lv_obj_get_height(row),
-                        (int)lv_obj_get_y(k),(int)lv_obj_get_height(k),(int)lv_obj_get_width(k),
-                        (int)lv_obj_get_x(v),(int)lv_obj_get_y(v),(int)lv_obj_get_height(v),(int)lv_obj_get_width(v),
-                        lv_label_get_text(v));
-                }
-            }
-        }
-#endif
     } else if (u.uv == UV_FLOCK){
         /* flash the alert label while high-confidence Flock devices are present */
         rc_flock_t f[RC_FLOCK_MAX];
@@ -938,14 +906,22 @@ static lv_obj_t *make_kv(lv_obj_t *parent, const char *key)
 {
     lv_obj_t *row=lv_obj_create(parent);
     lv_obj_remove_style_all(row);
-    lv_obj_set_width(row, lv_pct(100)); lv_obj_set_height(row, LV_SIZE_CONTENT);
+    /* FIXED row height (not content-sized) + non-scrollable: the row can never
+     * grow or scroll-shift when a value gets real/long text, so the key and
+     * value columns stay locked to the same baseline on every target. */
+    lv_obj_set_width(row, lv_pct(100)); lv_obj_set_height(row, KV_ROW_H);
+    lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_t *k=lv_label_create(row); lv_label_set_text(k,key);
     lv_label_set_long_mode(k, LV_LABEL_LONG_CLIP);     /* never wrap a key onto 2 lines */
     lv_obj_set_style_text_font(k, FONT_KV, 0);         /* pin: don't inherit the host theme's 20px default */
     lv_obj_set_style_text_color(k, COL_GREY, 0);
+    /* value takes the remaining width and right-aligns; clipped to one line so a
+     * long value (coords, ids) can never wrap or push the layout. */
     lv_obj_t *v=lv_label_create(row); lv_label_set_text(v,"--");
+    lv_obj_set_flex_grow(v, 1);
+    lv_obj_set_style_text_align(v, LV_TEXT_ALIGN_RIGHT, 0);
     lv_label_set_long_mode(v, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_text_font(v, FONT_KV, 0);         /* caller may override (e.g. recon_font_bold) */
     lv_obj_set_style_text_color(v, COL_GREEN, 0);
@@ -1167,8 +1143,8 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
     lv_obj_remove_style_all(tb);
     lv_obj_set_width(tb, lv_pct(100)); lv_obj_set_height(tb, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(tb, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_hor(tb,8,0); lv_obj_set_style_pad_ver(tb,3,0);
-    lv_obj_set_style_pad_row(tb,2,0);
+    lv_obj_set_style_pad_hor(tb,8,0); lv_obj_set_style_pad_ver(tb,2,0);
+    lv_obj_set_style_pad_row(tb,1,0);
     lv_obj_clear_flag(tb, LV_OBJ_FLAG_SCROLLABLE);
     static const char *tk[8]={"UAS ID","Type","Source","Altitude","Speed","Heading","Distance","Operator"};
     for (int i=0;i<8;i++){
