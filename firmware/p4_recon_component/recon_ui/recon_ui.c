@@ -50,7 +50,7 @@ LV_FONT_DECLARE(recon_font_bold);
 
 /* bump this on every UI change so we can see on-device/serial exactly which
  * build is running (catches stale incremental builds / duplicate page copies). */
-#define RECON_UI_BUILD "r9d geom"
+#define RECON_UI_BUILD "r9e geom2"
 
 /* deck palette -- matches the Navigator app's ui.h (COL_BG / COL_YELLOW) so the
  * full-screen Recon layer reads as a native page. */
@@ -826,22 +826,27 @@ static void ui_tick(lv_timer_t *t)
         draw_radar();
         update_telemetry();          /* keep the telemetry panel live */
 #ifdef RECON_DBG_GEOM
+        /* dump only once a contact is present, so values carry real text
+         * (the empty "--" layout is already known-good) */
         if (!u.geom_dumped && u.tele_v[0]){
-            u.geom_dumped = true;
-            lv_obj_update_layout(u.root);
-            const lv_font_t *fk=&lv_font_montserrat_14; const lv_font_t *fb=&recon_font_bold;
-            ESP_LOGW(TAG,"GEOM fonts: mont14 lh=%d  bold lh=%d",
-                     (int)lv_font_get_line_height(fk), (int)lv_font_get_line_height(fb));
-            if (u.tele_hdr){ lv_obj_t*h=u.tele_hdr;
-                ESP_LOGW(TAG,"GEOM hdr    y=%d h=%d", (int)lv_obj_get_y(h),(int)lv_obj_get_height(h)); }
-            for (int i=0;i<3;i++){
-                lv_obj_t *v=u.tele_v[i]; if(!v) continue;
-                lv_obj_t *row=lv_obj_get_parent(v);
-                lv_obj_t *k=lv_obj_get_child(row,0);
-                ESP_LOGW(TAG,"GEOM row%d: row y=%d h=%d | key y=%d h=%d | val y=%d h=%d",
-                    i,(int)lv_obj_get_y(row),(int)lv_obj_get_height(row),
-                    (int)lv_obj_get_y(k),(int)lv_obj_get_height(k),
-                    (int)lv_obj_get_y(v),(int)lv_obj_get_height(v));
+            rc_drone_t _d[RC_DRONE_MAX];
+            int _n = get_drones_ui(_d, RC_DRONE_MAX);
+            if (_n > 0){
+                u.geom_dumped = true;
+                lv_obj_update_layout(u.root);
+                ESP_LOGW(TAG,"GEOM(contact) hdr y=%d h=%d  hdr_txt='%s'",
+                    (int)lv_obj_get_y(u.tele_hdr),(int)lv_obj_get_height(u.tele_hdr),
+                    lv_label_get_text(u.tele_hdr));
+                for (int i=0;i<8;i++){
+                    lv_obj_t *v=u.tele_v[i]; if(!v) continue;
+                    lv_obj_t *row=lv_obj_get_parent(v);
+                    lv_obj_t *k=lv_obj_get_child(row,0);
+                    ESP_LOGW(TAG,"GEOM r%d row(y=%d h=%d) key(y=%d h=%d w=%d) val(x=%d y=%d h=%d w=%d) '%s'",
+                        i,(int)lv_obj_get_y(row),(int)lv_obj_get_height(row),
+                        (int)lv_obj_get_y(k),(int)lv_obj_get_height(k),(int)lv_obj_get_width(k),
+                        (int)lv_obj_get_x(v),(int)lv_obj_get_y(v),(int)lv_obj_get_height(v),(int)lv_obj_get_width(v),
+                        lv_label_get_text(v));
+                }
             }
         }
 #endif
