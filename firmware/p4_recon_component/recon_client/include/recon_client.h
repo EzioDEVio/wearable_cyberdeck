@@ -46,6 +46,32 @@ typedef struct {
     bool     used;
 } rc_flock_t;
 
+/* A detected personal-item tracker (AirTag / Tile / SmartTag) seen passively on
+ * BLE. Classified by the P4 scanner from the raw advertisement; recon_client
+ * keeps per-address persistence so a tracker that stays near you over time can
+ * be flagged ("following"). Trackers rotate their MAC (~15 min for Find My), so
+ * v1 flags tracker-type presence plus per-MAC persistence within that window. */
+typedef enum {
+    RC_TRACKER_NONE    = 0,
+    RC_TRACKER_FINDMY  = 1,   /* Apple Find My / AirTag (separated beacon)   */
+    RC_TRACKER_TILE    = 2,   /* Tile                                        */
+    RC_TRACKER_SAMSUNG = 3,   /* Samsung SmartTag / SmartThings Find         */
+    RC_TRACKER_GENERIC = 4,   /* recognized tracker, unknown brand           */
+} rc_tracker_kind_t;
+
+#define RC_TRACKER_MAX 32
+typedef struct {
+    uint8_t  addr[6];
+    uint8_t  kind;        /* rc_tracker_kind_t */
+    int8_t   rssi;        /* latest */
+    int8_t   rssi_best;   /* closest (strongest) seen */
+    int      hits;        /* advertisements received */
+    int64_t  first_ms;
+    int64_t  last_ms;
+    bool     following;   /* persisted near you long enough to warn */
+    bool     used;
+} rc_tracker_t;
+
 /* byte writer to the C6 link (SDIO on board, UART on bench). Return 0 on ok. */
 typedef int (*rc_link_write_fn)(const uint8_t *buf, uint32_t len);
 
@@ -69,6 +95,20 @@ void recon_client_feed(const uint8_t *bytes, uint32_t len);
  * image is Wi-Fi-only. Thread-safe; notifies the UI like a C6 event. */
 void recon_client_inject_ble(const recon_bledev_evt_t *e);
 void recon_client_inject_drone(const recon_drone_evt_t *e);
+
+/* Inject a classified tracker advertisement (addr is MSB-first, matching the
+ * BLE list). Thread-safe; updates persistence and, once a tracker is judged to
+ * be following you, plots it on the map via sightings_add('T', ...). */
+void recon_client_inject_tracker(const uint8_t addr[6], uint8_t kind, int8_t rssi);
+int  recon_client_get_trackers(rc_tracker_t *out, int max);
+void recon_client_tracker_clear(void);
+const char *recon_tracker_kind_str(uint8_t kind);
+
+/* Panic wipe: delete every recon capture file, the sightings log and the recon
+ * folder from the microSD, and clear all in-RAM recon lists. Irreversible. Does
+ * NOT touch maps or anything outside the recon capture/recon dirs. Returns the
+ * number of files removed. Confirm with the user before calling. */
+int  recon_client_panic_wipe(void);
 
 /* Local-BLE driver (the P4 NimBLE scanner). recon_ble_p4_init() registers its
  * start/stop here; the UI calls recon_client_local_ble() when entering/leaving

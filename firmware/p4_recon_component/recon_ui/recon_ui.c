@@ -46,7 +46,7 @@ LV_FONT_DECLARE(recon_font_bold);
 
 /* bump this on every UI change so we can see on-device/serial exactly which
  * build is running (catches stale incremental builds / duplicate page copies). */
-#define RECON_UI_BUILD "r10 kvfix"
+#define RECON_UI_BUILD "r12 trackers+wipe"
 
 /* deck palette -- matches the Navigator app's ui.h (COL_BG / COL_YELLOW) so the
  * full-screen Recon layer reads as a native page. */
@@ -80,6 +80,7 @@ static struct {
     lv_obj_t *view_normal, *view_wifi, *view_ble, *view_drone, *view_flock;
     lv_obj_t *ap_table, *ble_table, *drone_alert, *wifi_counts;
     lv_obj_t *flock_list, *flock_alert;
+    lv_obj_t *ble_trk;       /* tracker (AirTag/Tile/SmartTag) alert line */
     lv_obj_t *wifi_v[5];     /* APs / Beacons / Probes / EAPOL / Channel */
     lv_obj_t *ble_v[3];      /* Devices / Named / Strongest */
     lv_obj_t *flock_sv[3];   /* HIGH / MED / LOW count labels */
@@ -87,6 +88,8 @@ static struct {
     lv_obj_t *tele_hdr;          /* TELEMETRY panel header label */
     lv_obj_t *scan_v[5];         /* LIVE SCAN rows (fill the panel when idle) */
     lv_obj_t *demo_btn, *demo_lb;/* DEMO toggle on the Drone tab */
+    lv_obj_t *wipe_btn, *wipe_lb; /* NORMAL tab: hold-to-wipe panic button */
+    lv_obj_t *wipe_modal;         /* confirm overlay (NULL when closed) */
     bool      demo_on;           /* inject a synthetic moving drone */
     int64_t   drone_t0;          /* ms when Drone scan was entered */
     lv_obj_t *radar;
@@ -245,6 +248,86 @@ static void demo_btn_cb(lv_event_t *e)
         lv_obj_set_style_bg_opa(u.demo_btn, LV_OPA_COVER, 0);
     }
     u.dirty = true;
+}
+
+/* ---- panic wipe (NORMAL tab: hold-to-arm + confirm) --------------------- */
+static void wipe_close(void)
+{
+    if (u.wipe_modal){ lv_obj_del(u.wipe_modal); u.wipe_modal=NULL; }
+}
+static void wipe_cancel_cb(lv_event_t *e){ (void)e; wipe_close(); }
+static void wipe_confirm_cb(lv_event_t *e)
+{
+    (void)e;
+    int n = recon_client_panic_wipe();
+    wipe_close();
+    if (u.wipe_lb){
+        static char t[20]; snprintf(t,sizeof(t),"WIPED (%d)",n);
+        lv_label_set_text(u.wipe_lb, t);
+    }
+    u.dirty = true;
+}
+static lv_obj_t *modal_btn(lv_obj_t *parent, const char *txt, lv_color_t col,
+                           lv_event_cb_t cb)
+{
+    lv_obj_t *b=lv_btn_create(parent);
+    lv_obj_set_height(b, 42); lv_obj_set_flex_grow(b,1);
+    lv_obj_set_style_bg_color(b, col, 0); lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(b,4,0); lv_obj_set_style_shadow_width(b,0,0);
+    lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *l=lv_label_create(b);
+    lv_obj_set_style_text_font(l, FONT_HDR, 0);
+    lv_obj_set_style_text_color(l, COL_BG, 0);
+    lv_label_set_text(l, txt); lv_obj_center(l);
+    return b;
+}
+static void wipe_longpress_cb(lv_event_t *e)
+{
+    (void)e;
+    if (u.wipe_modal) return;
+    /* dim full-screen overlay, out of the page's flex flow */
+    lv_obj_t *ov=lv_obj_create(u.root);
+    lv_obj_remove_style_all(ov);
+    lv_obj_add_flag(ov, LV_OBJ_FLAG_FLOATING);
+    lv_obj_set_size(ov, lv_pct(100), lv_pct(100));
+    lv_obj_set_style_bg_color(ov, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(ov, LV_OPA_70, 0);
+    lv_obj_center(ov);
+    u.wipe_modal=ov;
+
+    lv_obj_t *card=lv_obj_create(ov);
+    lv_obj_set_width(card, 560); lv_obj_set_height(card, LV_SIZE_CONTENT);
+    lv_obj_center(card);
+    lv_obj_set_style_bg_color(card, COL_PANEL, 0);
+    lv_obj_set_style_border_color(card, COL_RED, 0);
+    lv_obj_set_style_border_width(card, 2, 0);
+    lv_obj_set_style_radius(card, 6, 0);
+    lv_obj_set_style_pad_all(card, 16, 0);
+    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(card, 12, 0);
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t *h=lv_label_create(card);
+    lv_obj_set_style_text_font(h, FONT_HDR, 0);
+    lv_obj_set_style_text_color(h, COL_RED, 0);
+    lv_label_set_text(h, LV_SYMBOL_WARNING "  PANIC WIPE");
+
+    lv_obj_t *msg=lv_label_create(card);
+    lv_label_set_long_mode(msg, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(msg, lv_pct(100));
+    lv_obj_set_style_text_font(msg, FONT_KV, 0);
+    lv_obj_set_style_text_color(msg, COL_TXTON, 0);
+    lv_label_set_text(msg,
+        "Erase ALL recon captures, logs and detection sightings from the SD card, "
+        "and clear every list. Maps are not touched. This cannot be undone.");
+
+    lv_obj_t *row=lv_obj_create(card);
+    lv_obj_remove_style_all(row);
+    lv_obj_set_width(row, lv_pct(100)); lv_obj_set_height(row, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(row, 12, 0);
+    modal_btn(row, "CANCEL",      COL_GREEN, wipe_cancel_cb);
+    modal_btn(row, "WIPE EVERYTHING", COL_RED, wipe_confirm_cb);
 }
 
 /* ---- geo ---------------------------------------------------------------- */
@@ -644,6 +727,28 @@ static void refresh_ble(void)
     snprintf(v,sizeof(v),"%d",named);  lv_label_set_text(u.ble_v[1],v);
     if (have) snprintf(v,sizeof(v),"%ddBm",best); else strcpy(v,"--");
     lv_label_set_text(u.ble_v[2],v);
+
+    /* tracker watch */
+    if (u.ble_trk){
+        rc_tracker_t tr[RC_TRACKER_MAX];
+        int tn=recon_client_get_trackers(tr,RC_TRACKER_MAX);
+        int following=0;
+        for (int i=0;i<tn;i++) if (tr[i].following) following++;
+        char t[64];
+        if (following>0){
+            snprintf(t,sizeof(t),"%s %d tracker%s following you",
+                     LV_SYMBOL_WARNING, following, following==1?"":"s");
+            lv_label_set_text(u.ble_trk,t);
+            lv_obj_set_style_text_color(u.ble_trk, COL_RED, 0);
+        } else if (tn>0){
+            snprintf(t,sizeof(t),"%d tracker%s nearby",tn,tn==1?"":"s");
+            lv_label_set_text(u.ble_trk,t);
+            lv_obj_set_style_text_color(u.ble_trk, COL_YELLOW, 0);
+        } else {
+            lv_label_set_text(u.ble_trk,"no trackers detected");
+            lv_obj_set_style_text_color(u.ble_trk, COL_GREEN, 0);
+        }
+    }
 }
 
 
@@ -779,6 +884,7 @@ static void refresh_flock(void)
                  addr, f[i].band?"BLE":"WiFi", f[i].reason);
         lv_obj_t *t1=lv_label_create(card);
         lv_label_set_long_mode(t1, LV_LABEL_LONG_DOT); lv_obj_set_width(t1, lv_pct(100));
+        lv_obj_set_style_text_font(t1, FONT_KV, 0);
         lv_label_set_text(t1,l1);
         lv_obj_set_style_text_color(t1, hot?COL_RED:COL_YELLOW, 0);
 
@@ -795,6 +901,7 @@ static void refresh_flock(void)
                  f[i].conf>=3?"HIGH":f[i].conf==2?"MED":"LOW", f[i].hits, age);
         lv_obj_t *t2=lv_label_create(card);
         lv_label_set_long_mode(t2, LV_LABEL_LONG_DOT); lv_obj_set_width(t2, lv_pct(100));
+        lv_obj_set_style_text_font(t2, FONT_KV, 0);
         lv_label_set_text(t2,l2);
         lv_obj_set_style_text_color(t2, COL_GREEN, 0);
     }
@@ -824,6 +931,13 @@ static void ui_tick(lv_timer_t *t)
         int n=recon_client_get_flock(f,RC_FLOCK_MAX);
         int high=0; for(int i=0;i<n;i++) if(f[i].conf>=3) high++;
         if (high){ bool on=(u.frame/4)&1; lv_obj_set_style_text_color(u.flock_alert, on?COL_RED:COL_YELLOW, 0); }
+    } else if (u.uv == UV_BLE){
+        /* flash the tracker line while something is following you */
+        rc_tracker_t tr[RC_TRACKER_MAX];
+        int tn=recon_client_get_trackers(tr,RC_TRACKER_MAX);
+        int following=0; for(int i=0;i<tn;i++) if(tr[i].following) following++;
+        if (following>0 && u.ble_trk){ bool on=(u.frame/4)&1;
+            lv_obj_set_style_text_color(u.ble_trk, on?COL_RED:COL_YELLOW, 0); }
     }
     if (u.dirty){
         u.dirty=false;
@@ -843,6 +957,11 @@ static lv_obj_t *make_table(lv_obj_t *parent, int cols)
     lv_obj_set_style_bg_color(tb, COL_BG, LV_PART_ITEMS);
     lv_obj_set_style_text_color(tb, COL_GREEN, LV_PART_ITEMS);
     lv_obj_set_style_border_color(tb, COL_DGREEN, LV_PART_ITEMS);
+    /* pin the cell font (don't inherit the host theme's 20px default, which made
+     * narrow columns like CH/RSSI/ENC wrap) and keep cells compact */
+    lv_obj_set_style_text_font(tb, FONT_KV, LV_PART_ITEMS);
+    lv_obj_set_style_pad_hor(tb, 4, LV_PART_ITEMS);
+    lv_obj_set_style_pad_ver(tb, 3, LV_PART_ITEMS);
     lv_table_set_col_cnt(tb, cols);
     return tb;
 }
@@ -864,9 +983,11 @@ static lv_obj_t *make_stat_tile(lv_obj_t *parent, const char *caption)
     lv_obj_set_style_border_color(tile, COL_DGREEN, 0);
     lv_obj_t *cap=lv_label_create(tile);
     lv_label_set_text(cap,caption);
+    lv_obj_set_style_text_font(cap, FONT_KV, 0);
     lv_obj_set_style_text_color(cap, COL_GREY, 0);
     lv_obj_t *val=lv_label_create(tile);
     lv_label_set_text(val,"--");
+    lv_obj_set_style_text_font(val, FONT_HDR, 0);
     lv_obj_set_style_text_color(val, COL_YELLOW, 0);
     return val;
 }
@@ -887,6 +1008,8 @@ static lv_obj_t *make_panel(lv_obj_t *parent, const char *title, bool cyan, int 
     lv_obj_t *h=lv_label_create(p);
     lv_obj_set_width(h, lv_pct(100));
     lv_label_set_text(h, title);
+    lv_label_set_long_mode(h, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_font(h, FONT_HDR, 0);   /* pin: match the Drone tab's header, not the 20px theme default */
     lv_obj_set_style_text_color(h, COL_BG, 0);
     lv_obj_set_style_bg_color(h, cyan?COL_CYAN:COL_YELLOW, 0);
     lv_obj_set_style_bg_opa(h, LV_OPA_COVER, 0);
@@ -987,6 +1110,7 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
 
     /* suspended banner */
     u.banner=lv_label_create(u.root);
+    lv_obj_set_style_text_font(u.banner, FONT_KV, 0);   /* compact: fit the line, don't inherit 20px */
     lv_obj_set_style_text_color(u.banner, COL_YELLOW, 0);
     lv_label_set_long_mode(u.banner, LV_LABEL_LONG_SCROLL_CIRCULAR);
     lv_obj_set_width(u.banner, lv_pct(100));
@@ -1009,6 +1133,24 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
         lv_obj_t *bld = make_kv(sb,"UI build");
         lv_label_set_text(bld, RECON_UI_BUILD);
         lv_obj_set_style_text_color(bld, COL_GREY, 0);   /* subtle */
+
+        /* panic wipe: long-press to arm, then confirm. Dark with a red edge so
+         * it's deliberate, never a stray tap. */
+        u.wipe_btn=lv_btn_create(sb);
+        lv_obj_set_width(u.wipe_btn, lv_pct(100));
+        lv_obj_set_height(u.wipe_btn, 40);
+        lv_obj_set_style_bg_color(u.wipe_btn, COL_TILE, 0);
+        lv_obj_set_style_bg_opa(u.wipe_btn, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(u.wipe_btn, 1, 0);
+        lv_obj_set_style_border_color(u.wipe_btn, COL_RED, 0);
+        lv_obj_set_style_radius(u.wipe_btn, 4, 0);
+        lv_obj_set_style_shadow_width(u.wipe_btn, 0, 0);
+        lv_obj_add_event_cb(u.wipe_btn, wipe_longpress_cb, LV_EVENT_LONG_PRESSED, NULL);
+        u.wipe_lb=lv_label_create(u.wipe_btn);
+        lv_obj_set_style_text_font(u.wipe_lb, FONT_KV, 0);
+        lv_obj_set_style_text_color(u.wipe_lb, COL_RED, 0);
+        lv_label_set_text(u.wipe_lb, LV_SYMBOL_WARNING "  HOLD TO WIPE");
+        lv_obj_center(u.wipe_lb);
 
         lv_obj_t *mb=make_panel(u.view_normal,"MODES",true,1);
         mode_row(mb, RECON_ICON_WIFI,  "WiFi Sniff",  "APs / probes / EAPOL");
@@ -1049,15 +1191,26 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
     {
         lv_obj_t *lp=make_panel(u.view_ble,"BLE DEVICES",false,3);
         u.ble_table=make_table(lp,3);
+        lv_table_set_col_width(u.ble_table,0,170);  /* NAME */
+        lv_table_set_col_width(u.ble_table,1,60);   /* RSSI */
+        lv_table_set_col_width(u.ble_table,2,166);  /* ADDR */
         lv_obj_t *rp=make_panel(u.view_ble,"STATS",true,2);
         recon_icon_create(rp, RECON_ICON_BLE, 30);
         u.ble_v[0]=make_kv(rp,"Devices");
         u.ble_v[1]=make_kv(rp,"Named");
         u.ble_v[2]=make_kv(rp,"Strongest");
         lv_label_set_text(make_kv(rp,"Scan"), "passive");
+        /* tracker watch: AirTags / Tiles / SmartTags that linger near you */
+        u.ble_trk=lv_label_create(rp);
+        lv_label_set_long_mode(u.ble_trk, LV_LABEL_LONG_WRAP);
+        lv_obj_set_width(u.ble_trk, lv_pct(100));
+        lv_obj_set_style_text_font(u.ble_trk, FONT_HDR, 0);
+        lv_obj_set_style_text_color(u.ble_trk, COL_GREEN, 0);
+        lv_label_set_text(u.ble_trk, "Trackers: scanning");
         lv_obj_t *note=lv_label_create(rp);
         lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
         lv_obj_set_width(note, lv_pct(100));
+        lv_obj_set_style_text_font(note, FONT_KV, 0);
         lv_obj_set_style_text_color(note, COL_GREY, 0);
         lv_label_set_text(note, "Observer-only -- no connect / no SCAN_REQ. Keyboard unaffected.");
     }
@@ -1199,6 +1352,7 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
     u.flock_alert=lv_label_create(fhdr);
     lv_label_set_long_mode(u.flock_alert, LV_LABEL_LONG_DOT);
     lv_obj_set_flex_grow(u.flock_alert,1);
+    lv_obj_set_style_text_font(u.flock_alert, FONT_HDR, 0);
     lv_obj_set_style_text_color(u.flock_alert, COL_GREEN, 0);
     lv_label_set_text(u.flock_alert,"no Flock signatures -- area clear");
 
@@ -1218,6 +1372,7 @@ lv_obj_t *recon_ui_create(lv_obj_t *parent)
     lv_obj_t *fhint=lv_label_create(u.view_flock);
     lv_label_set_long_mode(fhint, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(fhint, lv_pct(100));
+    lv_obj_set_style_text_font(fhint, FONT_KV, 0);
     lv_obj_set_style_text_color(fhint, COL_GREY, 0);
     lv_label_set_text(fhint,"Passive ALPR-camera watch. Matches Wi-Fi + BLE signatures "
                             "(Flock OUIs, Flock-* SSIDs, Penguin-*/FS Ext Battery names). "
@@ -1246,4 +1401,5 @@ void recon_ui__sim_select(int uv)
 }
 void recon_ui__sim_tick(void){ if (u.timer) ui_tick(u.timer); }
 void recon_ui__sim_demo(int on){ u.demo_on = on?true:false; u.dirty = true; }
+void recon_ui__sim_wipe(void){ wipe_longpress_cb(NULL); }
 #endif
