@@ -43,6 +43,12 @@ All `.stl` / `.3mf` / CAD files for the enclosure are included in this repositor
 
 ---
 
+## Firmware
+
+The ESP32-P4 screen runs [`firmware/p4_navigator`](firmware/p4_navigator): LoRa messaging, offline maps, GPS
+navigation, music, files, games and a Bluetooth keyboard for the Pi. The passive recon tools are described in
+[`firmware/README.md`](firmware/README.md).
+
 ## Disclaimer
 
 This is a fan-inspired DIY build. It is not affiliated with or endorsed by any game publisher.

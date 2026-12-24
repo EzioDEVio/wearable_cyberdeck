@@ -1,0 +1,9 @@
+# Name,   Type, SubType, Offset,   Size,     Flags
+# OTA layout (Dec 2026): two app slots + otadata, rollback enabled in the bootloader.
+# nvs/phy_init keep their old offsets so settings, WiFi and BLE bonds survive.
+nvs,      data, nvs,     0x9000,   0x6000,
+phy_init, data, phy,     0xf000,   0x1000,
+ota_0,    app,  ota_0,   0x10000,  0x700000,
+ota_1,    app,  ota_1,   0x710000, 0x700000,
+otadata,  data, ota,     0xe10000, 0x2000,
+storage,  data, spiffs,  0xe20000, 0x1e0000,
