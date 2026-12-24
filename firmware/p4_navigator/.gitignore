@@ -1,0 +1,16 @@
+# build output
+build/
+managed_components/
+# holds absolute local paths; tested versions are listed in README.md
+dependencies.lock*
+sdkconfig
+sdkconfig.old
+*.bak*
+*.log
+# private to each deck
+ota_key.txt
+.ota_ip
+# not redistributable (see README.md)
+main/assets/stencil.ttf
+# map source data and rendered tiles
+tools/osmdata/

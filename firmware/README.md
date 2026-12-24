@@ -40,6 +40,7 @@ firmware/
     components/recon_engine/        mode mgr + wifi sniff + ble scan + drone decode
     components/recon_transport/     framing + dispatch (UART bench + SDIO hook)
     main/app_main.c                 entry (standalone-UART or on-board-SDIO)
+  p4_navigator/                     the deck's P4 app: LoRa, maps, GPS, OTA, keyboard (own README)
   p4_recon_component/               drop-in components for the P4 Navigator app
     recon_client/                   host link + list store + capture-to-SD
     recon_ui/                       "Recon" LVGL page + animated drone radar
